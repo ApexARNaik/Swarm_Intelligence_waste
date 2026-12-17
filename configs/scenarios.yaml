@@ -1,0 +1,104 @@
+# =============================================================================
+# Virtual Bin Simulation & Demo Scenarios (PRD Sections 8, 18, 22)
+# Applies ONLY to source=SIMULATED bins (BIN_02..BIN_05 by default).
+# =============================================================================
+
+simulator:
+  enabled_by_default: true
+  virtual_bin_count: 4
+  update_interval_sec: 5.0
+  random_seed: 42
+  fill_jitter_percent: 0.5
+  temp_jitter_c: 0.2
+  humidity_jitter_percent: 1.0
+  mq2_jitter_raw: 8
+  post_collection_fill_percent: 0.0
+
+scenarios:
+  normal_operation:
+    description: "Normal operation with low-to-medium fill levels and normal gas readings."
+    bins:
+      BIN_02: { fill_percent: 25.0, fill_rate_per_min: 1.2, mq2_raw: 600, gas_indicator: "NORMAL", temperature_c: 26.0, humidity_percent: 60.0, online: true }
+      BIN_03: { fill_percent: 42.0, fill_rate_per_min: 1.5, mq2_raw: 620, gas_indicator: "NORMAL", temperature_c: 26.8, humidity_percent: 59.0, online: true }
+      BIN_04: { fill_percent: 35.0, fill_rate_per_min: 1.4, mq2_raw: 615, gas_indicator: "NORMAL", temperature_c: 27.0, humidity_percent: 62.0, online: true }
+      BIN_05: { fill_percent: 28.0, fill_rate_per_min: 1.0, mq2_raw: 590, gas_indicator: "NORMAL", temperature_c: 25.8, humidity_percent: 58.0, online: true }
+
+  multiple_critical:
+    description: "Multiple virtual bins above critical (>=80%) threshold."
+    bins:
+      BIN_02: { fill_percent: 86.0, fill_rate_per_min: 1.5, mq2_raw: 710, gas_indicator: "NORMAL", temperature_c: 27.0, humidity_percent: 63.0, online: true }
+      BIN_03: { fill_percent: 48.0, fill_rate_per_min: 1.2, mq2_raw: 630, gas_indicator: "NORMAL", temperature_c: 26.5, humidity_percent: 61.0, online: true }
+      BIN_04: { fill_percent: 92.0, fill_rate_per_min: 2.0, mq2_raw: 840, gas_indicator: "ELEVATED", temperature_c: 28.5, humidity_percent: 67.0, online: true }
+      BIN_05: { fill_percent: 30.0, fill_rate_per_min: 1.0, mq2_raw: 590, gas_indicator: "NORMAL", temperature_c: 26.0, humidity_percent: 58.0, online: true }
+
+  rapidly_filling_bin:
+    description: "One virtual bin (BIN_03) fills rapidly to demonstrate dynamic threshold crossing."
+    bins:
+      BIN_02: { fill_percent: 32.0, fill_rate_per_min: 1.0, mq2_raw: 610, gas_indicator: "NORMAL", temperature_c: 26.4, humidity_percent: 61.0, online: true }
+      BIN_03: { fill_percent: 55.0, fill_rate_per_min: 18.0, mq2_raw: 690, gas_indicator: "NORMAL", temperature_c: 27.5, humidity_percent: 62.0, online: true }
+      BIN_04: { fill_percent: 40.0, fill_rate_per_min: 1.0, mq2_raw: 620, gas_indicator: "NORMAL", temperature_c: 26.9, humidity_percent: 63.0, online: true }
+      BIN_05: { fill_percent: 22.0, fill_rate_per_min: 0.8, mq2_raw: 585, gas_indicator: "NORMAL", temperature_c: 25.9, humidity_percent: 57.0, online: true }
+
+  elevated_gas_response:
+    description: "BIN_04 reports elevated relative MQ2 gas response requiring operator attention."
+    bins:
+      BIN_02: { fill_percent: 44.0, fill_rate_per_min: 1.2, mq2_raw: 615, gas_indicator: "NORMAL", temperature_c: 26.3, humidity_percent: 60.0, online: true }
+      BIN_03: { fill_percent: 52.0, fill_rate_per_min: 1.4, mq2_raw: 640, gas_indicator: "NORMAL", temperature_c: 26.9, humidity_percent: 61.0, online: true }
+      BIN_04: { fill_percent: 54.0, fill_rate_per_min: 1.5, mq2_raw: 1120, gas_indicator: "ELEVATED", temperature_c: 29.2, humidity_percent: 70.0, online: true }
+      BIN_05: { fill_percent: 30.0, fill_rate_per_min: 1.0, mq2_raw: 590, gas_indicator: "NORMAL", temperature_c: 25.8, humidity_percent: 58.0, online: true }
+
+  offline_bin:
+    description: "BIN_03 transitions offline to verify exclusion and operator visibility."
+    bins:
+      BIN_02: { fill_percent: 78.0, fill_rate_per_min: 1.5, mq2_raw: 650, gas_indicator: "NORMAL", temperature_c: 26.8, humidity_percent: 62.0, online: true }
+      BIN_03: { fill_percent: 85.0, fill_rate_per_min: 0.0, mq2_raw: 700, gas_indicator: "NORMAL", temperature_c: 27.0, humidity_percent: 60.0, online: false }
+      BIN_04: { fill_percent: 66.0, fill_rate_per_min: 1.5, mq2_raw: 640, gas_indicator: "NORMAL", temperature_c: 27.4, humidity_percent: 64.0, online: true }
+      BIN_05: { fill_percent: 20.0, fill_rate_per_min: 1.0, mq2_raw: 580, gas_indicator: "NORMAL", temperature_c: 25.7, humidity_percent: 58.0, online: true }
+
+  all_bins_requiring_collection:
+    description: "All virtual bins meet or exceed the 60% collection eligibility threshold."
+    bins:
+      BIN_02: { fill_percent: 68.0, fill_rate_per_min: 1.5, mq2_raw: 670, gas_indicator: "NORMAL", temperature_c: 26.8, humidity_percent: 62.0, online: true }
+      BIN_03: { fill_percent: 85.0, fill_rate_per_min: 2.0, mq2_raw: 740, gas_indicator: "NORMAL", temperature_c: 27.6, humidity_percent: 64.0, online: true }
+      BIN_04: { fill_percent: 74.0, fill_rate_per_min: 1.8, mq2_raw: 900, gas_indicator: "ELEVATED", temperature_c: 28.4, humidity_percent: 68.0, online: true }
+      BIN_05: { fill_percent: 91.0, fill_rate_per_min: 1.6, mq2_raw: 720, gas_indicator: "NORMAL", temperature_c: 27.2, humidity_percent: 63.0, online: true }
+
+  default_demo:
+    description: "Mixed fill states with two eligible virtual bins and balanced spread."
+    bins:
+      BIN_02: { fill_percent: 45.0, mq2_raw: 620, gas_indicator: "NORMAL", online: true }
+      BIN_03: { fill_percent: 72.0, mq2_raw: 680, gas_indicator: "NORMAL", online: true }
+      BIN_04: { fill_percent: 84.0, mq2_raw: 910, gas_indicator: "ELEVATED", online: true }
+      BIN_05: { fill_percent: 30.0, mq2_raw: 590, gas_indicator: "NORMAL", online: true }
+
+  all_below_threshold:
+    description: "All virtual bins low; tests idle route or physical-only route."
+    bins:
+      BIN_02: { fill_percent: 15.0, mq2_raw: 580, gas_indicator: "NORMAL", online: true }
+      BIN_03: { fill_percent: 22.0, mq2_raw: 590, gas_indicator: "NORMAL", online: true }
+      BIN_04: { fill_percent: 18.0, mq2_raw: 600, gas_indicator: "NORMAL", online: true }
+      BIN_05: { fill_percent: 25.0, mq2_raw: 575, gas_indicator: "NORMAL", online: true }
+
+  all_critical:
+    description: "All virtual bins critical; tests full multi-stop ACO vs baselines."
+    bins:
+      BIN_02: { fill_percent: 88.0, mq2_raw: 710, gas_indicator: "NORMAL", online: true }
+      BIN_03: { fill_percent: 94.0, mq2_raw: 960, gas_indicator: "ELEVATED", online: true }
+      BIN_04: { fill_percent: 82.0, mq2_raw: 700, gas_indicator: "NORMAL", online: true }
+      BIN_05: { fill_percent: 91.0, mq2_raw: 890, gas_indicator: "ELEVATED", online: true }
+
+  distant_urgent_vs_nearby_medium:
+    description: "Tests urgency-weighted prioritization vs pure nearest-neighbor distance."
+    bins:
+      BIN_02: { fill_percent: 62.0, mq2_raw: 630, gas_indicator: "NORMAL", online: true }
+      BIN_03: { fill_percent: 96.0, mq2_raw: 980, gas_indicator: "ELEVATED", online: true }
+      BIN_04: { fill_percent: 64.0, mq2_raw: 640, gas_indicator: "NORMAL", online: true }
+      BIN_05: { fill_percent: 35.0, mq2_raw: 590, gas_indicator: "NORMAL", online: true }
+
+  partial_outage:
+    description: "One virtual bin offline to verify exclusion and operator inspection visibility."
+    bins:
+      BIN_02: { fill_percent: 78.0, mq2_raw: 650, gas_indicator: "NORMAL", online: true }
+      BIN_03: { fill_percent: 85.0, mq2_raw: 700, gas_indicator: "NORMAL", online: false }
+      BIN_04: { fill_percent: 66.0, mq2_raw: 640, gas_indicator: "NORMAL", online: true }
+      BIN_05: { fill_percent: 20.0, mq2_raw: 580, gas_indicator: "NORMAL", online: true }

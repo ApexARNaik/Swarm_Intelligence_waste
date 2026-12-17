@@ -1,0 +1,16 @@
+# Backend API & Data Validation
+fastapi>=0.111.0
+uvicorn[standard]>=0.29.0
+pydantic>=2.10.0
+pydantic-settings>=2.6.0
+PyYAML>=6.0.2
+
+# USB Serial Gateway Ingestion
+pyserial>=3.5
+
+# Ant Colony Optimization & Numerical Computation
+numpy>=2.1.0
+
+# Testing
+pytest>=8.3.0
+httpx>=0.28.0

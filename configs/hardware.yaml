@@ -1,0 +1,50 @@
+# =============================================================================
+# Hardware, Radio & Sensor Configuration (PRD Sections 4.1, 6, 7, 17)
+# Do not hardcode machine-specific COM ports here; override via .env.
+# Verify exact board pinouts, voltage levels, and regional LoRa regulations
+# before flashing firmware or powering hardware.
+# =============================================================================
+
+gateway:
+  gateway_id: "GW_01"
+  serial:
+    port_env_var: "SERIAL_PORT"
+    baud_rate: 115200
+    timeout_sec: 1.0
+    reconnect_interval_sec: 5.0
+    line_encoding: "utf-8"
+  stale_timeout_sec: 30
+
+lora:
+  # Must be confirmed against exact LoRa transceiver hardware & local ISM regulations
+  frequency_mhz: null        # e.g., 433.0, 868.0, or 915.0 (confirm before flashing)
+  bandwidth_khz: 125.0
+  spreading_factor: 7
+  coding_rate: 5             # 4/5
+  sync_word: "0x12"
+  tx_power_dbm: 14
+  packet_format: "json_v1"
+  max_payload_bytes: 255
+
+physical_node:
+  bin_id: "BIN_01"
+  transmit_interval_sec: 5.0
+  ultrasonic:
+    model_assumption: "HC-SR04"
+    # Calibrate D_empty > D_full on the actual prototype container (cm)
+    d_empty_cm: 40.0
+    d_full_cm: 5.0
+    min_valid_cm: 2.0
+    max_valid_cm: 400.0
+    median_window_size: 5
+  mq2:
+    # Raw ADC only; never interpret as calibrated ppm or hazard certification
+    adc_bits: 12
+    baseline_raw: null       # Establish under clean-air baseline after warm-up
+    elevated_relative_ratio: 1.5
+    warmup_sec: 60
+  dht11:
+    min_temp_c: 0.0
+    max_temp_c: 50.0
+    min_humidity_percent: 20.0
+    max_humidity_percent: 90.0

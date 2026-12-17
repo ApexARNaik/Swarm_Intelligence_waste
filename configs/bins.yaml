@@ -1,0 +1,80 @@
+# =============================================================================
+# Bin Registry & Priority Rule Configuration (PRD Sections 4.2, 8, 9, 10)
+# BIN_01 is exclusively PHYSICAL; BIN_02..BIN_05 are SIMULATED by default.
+# Virtual/simulation updates must NEVER overwrite BIN_01.
+# =============================================================================
+
+depot:
+  id: "DEPOT"
+  label: "Collection Depot"
+  location_x: 0.0
+  location_y: 0.0
+
+bins:
+  - bin_id: "BIN_01"
+    label: "Physical Smart Bin (Node 01)"
+    source: "PHYSICAL"
+    location_x: 1.2
+    location_y: 0.8
+    # Container geometry override if different from hardware.yaml defaults
+    d_empty_cm: 40.0
+    d_full_cm: 5.0
+
+  - bin_id: "BIN_02"
+    label: "Virtual Bin 02 (North Quad)"
+    source: "SIMULATED"
+    location_x: 2.4
+    location_y: 2.1
+    initial_fill_percent: 45.0
+    fill_rate_per_min: 1.5
+    initial_mq2_raw: 620
+    initial_temperature_c: 26.5
+    initial_humidity_percent: 62.0
+
+  - bin_id: "BIN_03"
+    label: "Virtual Bin 03 (Library Plaza)"
+    source: "SIMULATED"
+    location_x: 3.5
+    location_y: 1.1
+    initial_fill_percent: 72.0
+    fill_rate_per_min: 2.0
+    initial_mq2_raw: 680
+    initial_temperature_c: 27.2
+    initial_humidity_percent: 60.0
+
+  - bin_id: "BIN_04"
+    label: "Virtual Bin 04 (Cafeteria Block)"
+    source: "SIMULATED"
+    location_x: 2.8
+    location_y: -1.4
+    initial_fill_percent: 84.0
+    fill_rate_per_min: 2.5
+    initial_mq2_raw: 910
+    initial_temperature_c: 28.0
+    initial_humidity_percent: 68.0
+
+  - bin_id: "BIN_05"
+    label: "Virtual Bin 05 (Hostel Gate)"
+    source: "SIMULATED"
+    location_x: 0.9
+    location_y: -1.9
+    initial_fill_percent: 30.0
+    fill_rate_per_min: 1.0
+    initial_mq2_raw: 590
+    initial_temperature_c: 26.0
+    initial_humidity_percent: 58.0
+
+status_thresholds:
+  # Continuous intervals: LOW <40, MEDIUM [40,60), HIGH [60,80), CRITICAL >=80
+  medium_min: 40.0
+  high_min: 60.0
+  critical_min: 80.0
+
+eligibility_and_priority:
+  eligibility_fill_threshold_percent: 60.0
+  include_on_elevated_gas_if_fill_valid: true
+  weights:
+    fill: 0.80
+    gas: 0.15
+    age: 0.05
+  age_reference_hours: 24.0
