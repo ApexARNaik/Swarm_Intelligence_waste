@@ -16,9 +16,9 @@ bins:
     source: "PHYSICAL"
     location_x: 1.2
     location_y: 0.8
-    # Container geometry override if different from hardware.yaml defaults
+    # Confirmed prototype container geometry (cm)
     d_empty_cm: 40.0
-    d_full_cm: 5.0
+    d_full_cm: 10.0
 
   - bin_id: "BIN_02"
     label: "Virtual Bin 02 (North Quad)"

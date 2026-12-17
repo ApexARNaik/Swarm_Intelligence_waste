@@ -2,7 +2,7 @@
 
 **Last Updated**: 2026-12-18  
 **Single Source of Truth**: [`Swarm_Intelligence_Smart_Waste_Collection_PRD_v1.1.md`](Swarm_Intelligence_Smart_Waste_Collection_PRD_v1.1.md)  
-**Current Phase**: Phase 5 — Full Software Stack (Backend + Simulation + Serial Ingestion + ACO + React/Vite Dashboard) Implemented
+**Current Phase**: Firmware (M1–M2) Implemented & Compiled — Ready for Physical Upload & End-to-End Hardware Testing
 
 ---
 
@@ -10,69 +10,36 @@
 
 ### Completed
 - [x] **M0 — Repository, Config & Contracts**: Git repository, `.gitignore`, `.env.example`, `configs/*.yaml`, documentation, and `README.md`.
-- [x] **M3 — Backend SQLite & Serial Ingestion (`backend/db/`, `backend/ingestion/`, `backend/services/`)**: SQLite WAL mode, UTC ISO-8601 (`Z`) timestamps, 5-bin seeding, source isolation, `pyserial` worker, protocol parser, and diagnostic CLI.
-- [x] **M4 — Virtual-Bin Simulator (`backend/simulation/simulator.py`)**: Configurable virtual bins (`BIN_02`–`BIN_05`), periodic ticks, seeded jitter, manual adjustments, collection resets, offline/recovery, and predefined scenarios.
-- [x] **M5 — Eligibility & Priority Engine (`backend/services/priority.py`)**: Status classification, eligibility checks, and `0.80*F + 0.15*G + 0.05*A` priority scoring.
-- [x] **M6 — Synthetic Routing Graph, Baselines & Exact Solver (`backend/optimization/cost.py`, `baseline.py`)**: Positive symmetric distance graph, shared objective cost, Fixed Order, Nearest Neighbor, All-Bin Fixed reference, and Exhaustive Permutation Enumeration (`N <= 7`).
-- [x] **M7 — Custom Priority-Aware ACO & Dynamic Routing (`backend/optimization/aco.py`, `service.py`)**: Custom ACO (`20` ants × `50` iterations), convergence history, dynamic triggers, debouncing, and `/api/route/*` endpoints.
-- [x] **M8 — React + Vite Operator Dashboard (`frontend/`)**:
-  - Environmental technology light theme (`#f4f7f4` / `#ffffff` / `#15803d` emerald accents), fully local (no external map/font CDNs).
-  - **Overview**: 4 summary KPI cards, interactive local SVG collection map (Depot + physical/simulated bin shapes + status colors + numbered ACO visit sequence), Route Optimization panel (`Recalculate Route` button + excluded bins), and Bin Telemetry Monitor with progress bars, MQ2 raw, gas indicator, temp, humidity, priority, last updated, collection action, and click-to-inspect history.
-  - **Algorithm Analytics**: Fixed Order vs. Nearest Neighbor vs. ACO comparison table, normalized metric bars, custom seed re-run, and ACO convergence SVG line chart.
-  - **Simulation & Hardware**: Virtual bin selector (`BIN_02`–`BIN_05`, `BIN_01` excluded), fill/rate/MQ2/gas/temp/humidity overrides, offline toggle, critical preset, start/stop/reset, scenario loader, and live ESP8266 gateway / `BIN_01` hardware diagnostics.
+- [x] **M1 — ESP32 Smart Bin Transmitter Firmware (`firmware/esp32_bin/`)**:
+  - Implemented `esp32_bin.ino`, `config.h`, and `sensors.h` using confirmed GPIO mappings (`HC-SR04`: 25/26, `DHT11`: 27, `MQ2`: 32, `Ra-02`: 18/19/23/21/14/22).
+  - Median-filtered ultrasonic (`5` samples, `2–400 cm`, `30,000 us` timeout, `40 cm` empty / `10 cm` full diagnostic fill), `12-bit` MQ2 (`20` samples × `5 ms`, raw ADC only), independent DHT11 validation, `esp_random()` per-boot ID, monotonic `seq`, `json_v1` LoRa TX (`433.92 MHz`, `5 dBm`, `SF7`, `BW 125 kHz`, `CR 4/5`, `0x12`, `CRC=ON`, `10,000 ms` interval), and `null` for invalid sensors.
+  - Compiled cleanly with `arduino-cli` (`esp32:esp32:esp32`). **Physical hardware bench/field test pending user upload.**
+- [x] **M2 — ESP8266 LoRa Gateway Firmware (`firmware/esp8266_gateway/`)**:
+  - Implemented `esp8266_gateway.ino` and `config.h` using confirmed GPIO mappings (`SCK=14/D5`, `MISO=12/D6`, `MOSI=13/D7`, `NSS=5/D1`, `RST=16/D0`, `DIO0=4/D2`).
+  - Prints `GATEWAY_READY gateway_id=GW_01` after LoRa init, validates single-line JSON payloads, drops malformed/oversized RF frames safely, captures real `rssi_dbm` and `snr_db`, and emits `TELEMETRY:{...}` frames at `115200` baud with `[DIAG]`/`[WARN]`/`[ERR]` log separation.
+  - Compiled cleanly with `arduino-cli` (`esp8266:esp8266:nodemcuv2`). **Physical LoRa reception test pending user upload.**
+- [x] **M3–M9 — Backend, Simulation, Serial Ingestion, ACO & React/Vite Dashboard**: Implemented and verified (`42` backend pytest tests + frontend lint/vitest/build).
 
 ---
 
-## Created & Modified Files (Frontend Iteration)
+## Created & Modified Files (Firmware & Config Alignment Iteration)
 
-- `frontend/package.json`, `frontend/tsconfig.json`, `frontend/vite.config.ts`, `frontend/eslint.config.js`, `frontend/index.html`
-- `frontend/src/types/api.ts`
-- `frontend/src/api/client.ts`
-- `frontend/src/hooks/useWasteDashboard.ts`
-- `frontend/src/utils/format.ts`
-- `frontend/src/index.css`
-- `frontend/src/components/CollectionMap.tsx`
-- `frontend/src/components/RoutePanel.tsx`
-- `frontend/src/components/BinMonitorTable.tsx`
-- `frontend/src/components/AnalyticsView.tsx`
-- `frontend/src/components/SimulationPanel.tsx`
-- `frontend/src/components/HardwareStatusPanel.tsx`
-- `frontend/src/App.tsx`, `frontend/src/main.tsx`
-- `frontend/src/test/setup.ts`, `frontend/src/App.test.tsx`
+- `configs/hardware.yaml` (confirmed GPIO pins, `433.92 MHz`, `5 dBm`, `10 s` TX interval, `40 cm` empty / `10 cm` full, `30,000 us` timeout, `20` MQ2 samples × `5 ms`, `baseline_raw: null`)
+- `configs/bins.yaml` (updated `BIN_01` `d_full_cm: 10.0`)
+- `firmware/common/telemetry_protocol.md`
+- `firmware/esp32_bin/config.h`, `firmware/esp32_bin/sensors.h`, `firmware/esp32_bin/esp32_bin.ino`, `firmware/esp32_bin/README.md`
+- `firmware/esp8266_gateway/config.h`, `firmware/esp8266_gateway/esp8266_gateway.ino`, `firmware/esp8266_gateway/README.md`
+- `backend/tests/test_serial_ingestion.py`, `backend/tests/test_validation.py`, `backend/tests/test_simulation.py`
 - `PROJECT_STATUS.md`
 
 ---
 
-## Verified Test, Lint & Build Results
+## Verified Compilation & Test Results
 
-### Backend (`python -m pytest backend/tests -v`)
-- **41 passed** in `6.98s` (0 failed, 0 skipped).
-
-### Frontend (in `frontend/`)
-- `npm run lint` (`eslint .`): **0 errors, 0 warnings**.
-- `npm run test` (`vitest run`): **4 passed** in `499ms` (`src/App.test.tsx`).
-- `npm run build` (`tsc -b && vite build`): **succeeded in 2.44s** (`dist/index.html`, `dist/assets/index-*.css`, `dist/assets/index-*.js`).
-
----
-
-## Exact Commands to Launch the Application
-
-1. **Terminal 1 — Start FastAPI Backend**:
-   ```powershell
-   python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --reload
-   ```
-2. **Terminal 2 — Start React + Vite Frontend (Dev Server)**:
-   ```powershell
-   cd frontend
-   npm run dev
-   ```
-   Open `http://127.0.0.1:5173` in your browser (Vite proxies `/api/*` requests directly to `http://127.0.0.1:8000`, or set `VITE_API_BASE_URL` in `.env`).
-3. **Production Preview (Optional)**:
-   ```powershell
-   cd frontend
-   npm run build
-   npm run preview
-   ```
+- **ESP32 Firmware Compile** (`arduino-cli compile --fqbn esp32:esp32:esp32 firmware/esp32_bin`): **exit code 0** (`305,644` bytes flash [23%], `22,372` bytes dynamic RAM [6%]).
+- **ESP8266 Firmware Compile** (`arduino-cli compile --fqbn esp8266:esp8266:nodemcuv2 firmware/esp8266_gateway`): **exit code 0** (`242,328` bytes flash [23%], `28,308` bytes global RAM [35%]).
+- **Backend Tests** (`python -m pytest backend/tests -v`): **42 passed** in `5.35s` (0 failed, 0 skipped), including literal firmware frame compatibility tests against `packet_parser.py`, `TelemetryService`, and SQLite.
+- **Physical Radio / Sensor Verification**: **Not yet executed** (requires flashing both boards and bench testing).
 
 ---
 
@@ -81,20 +48,22 @@
 | Milestone | Deliverable | Status | Notes |
 |---|---|---|---|
 | **M0** | Repository, config, schema & boundaries | **DONE** | Complete |
-| **M1** | ESP32 sensor node firmware | NOT STARTED | Pending hardware board/LoRa/voltage confirmation |
-| **M2** | LoRa TX + ESP8266 gateway firmware | NOT STARTED | Pending hardware board/LoRa/voltage confirmation |
-| **M3** | Backend SQLite & serial ingestion | **DONE** | Complete & verified |
+| **M1** | ESP32 sensor node firmware | **COMPILED / PENDING TEST** | Compiled (`esp32:esp32:esp32`); awaiting upload & bench verification |
+| **M2** | LoRa TX + ESP8266 gateway firmware | **COMPILED / PENDING TEST** | Compiled (`esp8266:esp8266:nodemcuv2`); awaiting upload & LoRa link verification |
+| **M3** | Backend SQLite & serial ingestion | **DONE** | Verified with mocked streams & firmware frame tests |
 | **M4** | Virtual-bin simulator (`BIN_02`–`BIN_05`) | **DONE** | Complete & verified |
 | **M5** | Eligibility & priority engine | **DONE** | Complete & verified |
 | **M6** | Graph & baseline algorithms | **DONE** | Complete & verified |
-| **M7** | Ant Colony Optimization (ACO) | **DONE** | Custom ACO + exact reference verified |
-| **M8** | React + Vite dashboard | **DONE** | Lint, Vitest, and production build verified |
-| **M9** | Dynamic events & resilience | **DONE** | Backend dynamic routing + frontend polling/error states verified |
-| **M10** | Evaluation & documentation | **IN PROGRESS** | Algorithm benchmark done; hardware evaluation pending M1–M2 |
+| **M7** | Ant Colony Optimization (ACO) | **DONE** | Complete & verified |
+| **M8** | React + Vite dashboard | **DONE** | Complete & verified |
+| **M9** | Dynamic events & resilience | **DONE** | Complete & verified |
+| **M10** | Evaluation & documentation | **IN PROGRESS** | Hardware link & full demo validation pending upload |
 
 ---
 
-## Immediate Next Steps
+## Next Steps (Physical Hardware Upload & Verification)
 
-1. Confirm hardware details (ESP32/ESP8266 board variants, LoRa chip/frequency band, HC-SR04 voltage divider) to implement and flash **M1–M2** firmware.
-2. Connect the physical ESP8266 gateway over USB serial and run the end-to-end demonstration workflow (PRD Section 22) with both `BIN_01` and virtual bins `BIN_02`–`BIN_05`.
+1. Verify electrical wiring (3.3V on both Ra-02 modules, antennas attached, voltage divider on HC-SR04 `ECHO`, MQ2 `AO` voltage check).
+2. Flash `firmware/esp32_bin/esp32_bin.ino` and `firmware/esp8266_gateway/esp8266_gateway.ino`.
+3. Run `python -m backend.ingestion.serial_diag --list-ports` and `--port COMx --baud 115200` to verify live LoRa packet reception.
+4. Start the backend (`$env:SERIAL_PORT="COMx"`) and frontend (`npm run dev`) to verify end-to-end live telemetry on the dashboard.

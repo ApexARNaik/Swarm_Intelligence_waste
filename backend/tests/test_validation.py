@@ -61,7 +61,7 @@ def test_zero_celsius_is_valid_and_distinct_from_missing(
         gateway_id="GW_01",
         boot_id="B1",
         packet_id=2,
-        distance_cm=12.0,
+        distance_cm=16.0,  # 80.0% fill for confirmed 40..10 cm calibration
         mq2_raw=650,
         temperature_c=0.0,
         humidity_percent=None,
@@ -86,7 +86,7 @@ def test_partial_out_of_range_sensors_rejected_without_dropping_valid_fields(
         gateway_id="GW_01",
         boot_id="B1",
         packet_id=3,
-        distance_cm=22.5,      # valid -> 50.0% fill for 40..5 cm
+        distance_cm=25.0,      # valid -> 50.0% fill for confirmed 40..10 cm calibration
         mq2_raw=700,           # valid, no baseline -> UNKNOWN gas_indicator
         temperature_c=85.0,    # out of DHT11 bounds (0..50) -> nulled
         humidity_percent=5.0,  # out of DHT11 bounds (20..90) -> nulled

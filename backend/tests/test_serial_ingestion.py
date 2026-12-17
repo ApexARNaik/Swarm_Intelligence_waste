@@ -309,8 +309,8 @@ def test_standalone_serial_diag_prints_readings_and_stats() -> None:
             b"GATEWAY_READY gateway_id=GW_01\n",
             b"[DIAG] Radio OK\n",
             b"BAD_LINE\n",
-            _telemetry_line(seq=10, d_cm=12.0, mq2=720, rssi_dbm=-70.0, snr_db=9.0),
-            _telemetry_line(seq=10, d_cm=12.0),  # duplicate
+            _telemetry_line(seq=10, d_cm=16.0, mq2=720, rssi_dbm=-70.0, snr_db=9.0),
+            _telemetry_line(seq=10, d_cm=16.0),  # duplicate
             _telemetry_line(seq=13, d_cm=None, mq2=None),  # gap + missing
             serial.SerialException("Simulated EOF"),
         ]
@@ -320,6 +320,8 @@ def test_standalone_serial_diag_prints_readings_and_stats() -> None:
         port="COM_MOCK",
         baud_rate=115200,
         timeout_sec=0.01,
+        d_empty_cm=40.0,
+        d_full_cm=10.0,
         serial_factory=lambda **_kw: stream,
         out=buf,
         max_reconnects=0,
@@ -335,3 +337,54 @@ def test_standalone_serial_diag_prints_readings_and_stats() -> None:
     assert stats.reception_rate_percent == 50.0
     assert "fill%=80.0" in output
     assert "Serial Reception Summary" in output
+
+
+def test_firmware_emitted_frames_match_full_pipeline(
+    db: Database, telemetry_service: TelemetryService, test_settings: Settings
+) -> None:
+    """Verify literal serial frames emitted by esp8266_gateway.ino & esp32_bin.ino."""
+    worker = SerialIngestionWorker(
+        telemetry_service=telemetry_service,
+        db=db,
+        settings=test_settings,
+    )
+
+    worker.process_raw_line("[DIAG] Initializing ESP8266 LoRa Gateway...\n")
+    worker.process_raw_line(
+        "[DIAG] LoRa Ra-02 RX ready at 433.92 MHz (SF7, BW125k, CR4/5, CRC=ON).\n"
+    )
+    worker.process_raw_line("GATEWAY_READY gateway_id=GW_01\n")
+
+    # Exact frame format emitted by esp8266_gateway.ino forwarding esp32_bin.ino json_v1
+    worker.process_raw_line(
+        'TELEMETRY:{"gateway_id":"GW_01","rssi_dbm":-72,"snr_db":8.50,'
+        '"payload":{"v":1,"id":"BIN_01","boot":"A7F2","seq":1,'
+        '"d_cm":25.0,"mq2":740,"temp_c":27.0,"rh":65.0}}\n'
+    )
+    bin1 = telemetry_service.get_bin("BIN_01")
+    assert bin1.source == BinSource.PHYSICAL
+    assert bin1.current_distance_cm == 25.0
+    assert bin1.current_fill_percent == pytest.approx(50.0)
+    assert bin1.status == BinStatus.MEDIUM
+    assert bin1.current_mq2_raw == 740
+    assert bin1.current_temperature_c == 27.0
+    assert bin1.current_humidity_percent == 65.0
+    assert bin1.rssi_dbm == -72.0
+    assert bin1.snr_db == 8.5
+    assert bin1.boot_id == "A7F2"
+    assert bin1.packet_id == 1
+
+    # Firmware invalid-sensor frame using JSON null (no fabricated zeros)
+    worker.process_raw_line(
+        'TELEMETRY:{"gateway_id":"GW_01","rssi_dbm":-81,"snr_db":null,'
+        '"payload":{"v":1,"id":"BIN_01","boot":"A7F2","seq":2,'
+        '"d_cm":null,"mq2":812,"temp_c":null,"rh":null}}\n'
+    )
+    bin1_null = telemetry_service.get_bin("BIN_01")
+    assert bin1_null.current_distance_cm is None
+    assert bin1_null.current_fill_percent is None
+    assert bin1_null.current_mq2_raw == 812
+    assert bin1_null.current_temperature_c is None
+    assert bin1_null.current_humidity_percent is None
+    assert bin1_null.snr_db is None
+    assert bin1_null.status == BinStatus.UNKNOWN

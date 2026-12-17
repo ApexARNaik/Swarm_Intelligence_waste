@@ -155,7 +155,7 @@ def test_manual_patch_offline_recovery_and_collection_reset(
             gateway_id="GW_01",
             boot_id="P1",
             packet_id=7,
-            distance_cm=15.5,  # 70.0% fill
+            distance_cm=19.0,  # 70.0% fill (40..10 cm)
             mq2_raw=710,
             rssi_dbm=-71.0,
         )
@@ -223,7 +223,7 @@ def test_all_required_demonstration_scenarios_and_isolation(
             gateway_id="GW_01",
             boot_id="P2",
             packet_id=1,
-            distance_cm=26.0,  # 40.0% fill
+            distance_cm=28.0,  # 40.0% fill (40..10 cm)
             mq2_raw=600,
             rssi_dbm=-68.0,
         )
