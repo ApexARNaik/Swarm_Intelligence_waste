@@ -2,58 +2,77 @@
 
 **Last Updated**: 2026-12-18  
 **Single Source of Truth**: [`Swarm_Intelligence_Smart_Waste_Collection_PRD_v1.1.md`](Swarm_Intelligence_Smart_Waste_Collection_PRD_v1.1.md)  
-**Current Phase**: Phase 3 — Routing Graph, Baselines, Custom ACO & Dynamic Optimization Implemented
+**Current Phase**: Phase 5 — Full Software Stack (Backend + Simulation + Serial Ingestion + ACO + React/Vite Dashboard) Implemented
 
 ---
 
 ## Progress Summary
 
 ### Completed
-- [x] **M0 — Repository, Config & Contracts**: Initialized Git, directory layout, `.gitignore`, `.env.example`, `configs/*.yaml`, documentation, and `README.md`.
-- [x] **M3 — Backend SQLite & Serial Ingestion (`backend/db/`, `backend/ingestion/`, `backend/services/`)**: SQLite WAL mode, UTC timestamps, 5-bin seeding, source isolation, `pyserial` worker, protocol parser, and diagnostic CLI.
-- [x] **M4 — Virtual-Bin Simulator (`backend/simulation/simulator.py`)**: Configurable virtual bins, periodic ticks, seeded jitter, manual adjustments, collection resets, offline/recovery, and predefined demonstration scenarios.
+- [x] **M0 — Repository, Config & Contracts**: Git repository, `.gitignore`, `.env.example`, `configs/*.yaml`, documentation, and `README.md`.
+- [x] **M3 — Backend SQLite & Serial Ingestion (`backend/db/`, `backend/ingestion/`, `backend/services/`)**: SQLite WAL mode, UTC ISO-8601 (`Z`) timestamps, 5-bin seeding, source isolation, `pyserial` worker, protocol parser, and diagnostic CLI.
+- [x] **M4 — Virtual-Bin Simulator (`backend/simulation/simulator.py`)**: Configurable virtual bins (`BIN_02`–`BIN_05`), periodic ticks, seeded jitter, manual adjustments, collection resets, offline/recovery, and predefined scenarios.
 - [x] **M5 — Eligibility & Priority Engine (`backend/services/priority.py`)**: Status classification, eligibility checks, and `0.80*F + 0.15*G + 0.05*A` priority scoring.
-- [x] **M6 — Synthetic Routing Graph, Baselines & Exact Solver (`backend/optimization/cost.py`, `baseline.py`)**:
-  - Configurable planar coordinate / explicit distance matrix graph (`DEPOT` + registered bins) with positive symmetry validation and no weight/capacity constraints.
-  - Shared objective function (`w_distance * (D / D_ref) + w_urgency * U`).
-  - Deterministic Fixed-Order, Nearest Neighbor, All-Bin Fixed reference, and Exhaustive Permutation Enumeration (`N <= 7`) solvers.
-- [x] **M7 — Custom Priority-Aware ACO & Dynamic Routing (`backend/optimization/aco.py`, `service.py`)**:
-  - Custom ACO (no external TSP solver): directed pheromone matrix, priority-aware heuristic `eta`, probabilistic state transition, `20` ants × `50` iterations (`alpha=1.0`, `beta=2.0`, `rho=0.3`, `tau0=1.0`), evaporation, reinforcement, bounded pheromones, configurable seeds, and per-iteration convergence history.
-  - Dynamic `RoutingService` triggered on eligibility change, critical threshold, material priority delta (`>= 0.05`), offline/online transitions, collection events, and operator requests, with concurrency serialization (`_run_lock`) and debouncing.
-  - Exposed `POST /api/route/optimize`, `GET /api/route/current`, and `GET /api/route/comparison`.
-  - Documented mathematics, pseudocode, and methodology in `docs/ACO_ROUTING_SPEC.md` and recorded multi-seed experimental results in `docs/ACO_EVALUATION_RESULTS.md`.
+- [x] **M6 — Synthetic Routing Graph, Baselines & Exact Solver (`backend/optimization/cost.py`, `baseline.py`)**: Positive symmetric distance graph, shared objective cost, Fixed Order, Nearest Neighbor, All-Bin Fixed reference, and Exhaustive Permutation Enumeration (`N <= 7`).
+- [x] **M7 — Custom Priority-Aware ACO & Dynamic Routing (`backend/optimization/aco.py`, `service.py`)**: Custom ACO (`20` ants × `50` iterations), convergence history, dynamic triggers, debouncing, and `/api/route/*` endpoints.
+- [x] **M8 — React + Vite Operator Dashboard (`frontend/`)**:
+  - Environmental technology light theme (`#f4f7f4` / `#ffffff` / `#15803d` emerald accents), fully local (no external map/font CDNs).
+  - **Overview**: 4 summary KPI cards, interactive local SVG collection map (Depot + physical/simulated bin shapes + status colors + numbered ACO visit sequence), Route Optimization panel (`Recalculate Route` button + excluded bins), and Bin Telemetry Monitor with progress bars, MQ2 raw, gas indicator, temp, humidity, priority, last updated, collection action, and click-to-inspect history.
+  - **Algorithm Analytics**: Fixed Order vs. Nearest Neighbor vs. ACO comparison table, normalized metric bars, custom seed re-run, and ACO convergence SVG line chart.
+  - **Simulation & Hardware**: Virtual bin selector (`BIN_02`–`BIN_05`, `BIN_01` excluded), fill/rate/MQ2/gas/temp/humidity overrides, offline toggle, critical preset, start/stop/reset, scenario loader, and live ESP8266 gateway / `BIN_01` hardware diagnostics.
 
 ---
 
-## Modified & Created Files (Routing & ACO Iteration)
+## Created & Modified Files (Frontend Iteration)
 
-- `backend/config.py` (added `RoutingConfig`, `RoutingGraphConfig`, `ObjectiveWeightsConfig`, `ACOParametersConfig`, `DynamicUpdatesConfig`, `load_routing_config`)
-- `backend/models/telemetry.py` & `backend/db/schema.py` (added `EXACT_OPTIMAL` to `RouteAlgorithm` enum & SQLite check constraint)
-- `backend/optimization/__init__.py`
-- `backend/optimization/cost.py`
-- `backend/optimization/baseline.py`
-- `backend/optimization/aco.py`
-- `backend/optimization/service.py`
-- `backend/optimization/benchmark.py`
-- `backend/services/telemetry.py`, `backend/simulation/simulator.py`, `backend/ingestion/serial_worker.py` (connected dynamic routing triggers)
-- `backend/api/routes.py` & `backend/main.py` (added `/api/route/*` endpoints and `RoutingService` lifespan wiring)
-- `backend/tests/test_optimization.py`
-- `docs/ACO_ROUTING_SPEC.md`
-- `docs/ACO_EVALUATION_RESULTS.md`
+- `frontend/package.json`, `frontend/tsconfig.json`, `frontend/vite.config.ts`, `frontend/eslint.config.js`, `frontend/index.html`
+- `frontend/src/types/api.ts`
+- `frontend/src/api/client.ts`
+- `frontend/src/hooks/useWasteDashboard.ts`
+- `frontend/src/utils/format.ts`
+- `frontend/src/index.css`
+- `frontend/src/components/CollectionMap.tsx`
+- `frontend/src/components/RoutePanel.tsx`
+- `frontend/src/components/BinMonitorTable.tsx`
+- `frontend/src/components/AnalyticsView.tsx`
+- `frontend/src/components/SimulationPanel.tsx`
+- `frontend/src/components/HardwareStatusPanel.tsx`
+- `frontend/src/App.tsx`, `frontend/src/main.tsx`
+- `frontend/src/test/setup.ts`, `frontend/src/App.test.tsx`
 - `PROJECT_STATUS.md`
 
 ---
 
-## Test & Benchmark Results
+## Verified Test, Lint & Build Results
 
-Commands run:
-```powershell
-python -m pytest backend/tests -v
-python -m backend.optimization.benchmark
-```
-Verified Results:
-- `pytest`: **41 passed** in `6.98s` (0 failed, 0 skipped), including 6 optimization tests in `backend/tests/test_optimization.py` covering graph symmetry validation, 0/1/5 eligible bin cases, seed reproducibility, convergence monotonicity, exact enumeration comparison across 5 seeds, priority-order sensitivity, offline bin exclusion, API endpoints, debouncing, and concurrent run locking.
-- `benchmark`: Across `all_critical_5_bins`, `distant_urgent_vs_nearby_medium`, `all_bins_requiring_collection`, and `offline_bin_with_physical_eligible` over seeds `[7, 21, 42, 84, 128]`, ACO matched Exact Optimal (`0.00%` optimality gap) with `15.70 ms`–`44.54 ms` mean runtime on the configured 5-bin graph (see `docs/ACO_EVALUATION_RESULTS.md`).
+### Backend (`python -m pytest backend/tests -v`)
+- **41 passed** in `6.98s` (0 failed, 0 skipped).
+
+### Frontend (in `frontend/`)
+- `npm run lint` (`eslint .`): **0 errors, 0 warnings**.
+- `npm run test` (`vitest run`): **4 passed** in `499ms` (`src/App.test.tsx`).
+- `npm run build` (`tsc -b && vite build`): **succeeded in 2.44s** (`dist/index.html`, `dist/assets/index-*.css`, `dist/assets/index-*.js`).
+
+---
+
+## Exact Commands to Launch the Application
+
+1. **Terminal 1 — Start FastAPI Backend**:
+   ```powershell
+   python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --reload
+   ```
+2. **Terminal 2 — Start React + Vite Frontend (Dev Server)**:
+   ```powershell
+   cd frontend
+   npm run dev
+   ```
+   Open `http://127.0.0.1:5173` in your browser (Vite proxies `/api/*` requests directly to `http://127.0.0.1:8000`, or set `VITE_API_BASE_URL` in `.env`).
+3. **Production Preview (Optional)**:
+   ```powershell
+   cd frontend
+   npm run build
+   npm run preview
+   ```
 
 ---
 
@@ -69,13 +88,13 @@ Verified Results:
 | **M5** | Eligibility & priority engine | **DONE** | Complete & verified |
 | **M6** | Graph & baseline algorithms | **DONE** | Complete & verified |
 | **M7** | Ant Colony Optimization (ACO) | **DONE** | Custom ACO + exact reference verified |
-| **M8** | React + Vite dashboard | NOT STARTED | Next up (`frontend/`) |
-| **M9** | Dynamic events & resilience | **IN PROGRESS** | Backend dynamic routing & serial resilience done; UI integration remaining |
-| **M10** | Evaluation & documentation | **IN PROGRESS** | Algorithm spec & benchmark done; hardware evaluation pending M1–M2 |
+| **M8** | React + Vite dashboard | **DONE** | Lint, Vitest, and production build verified |
+| **M9** | Dynamic events & resilience | **DONE** | Backend dynamic routing + frontend polling/error states verified |
+| **M10** | Evaluation & documentation | **IN PROGRESS** | Algorithm benchmark done; hardware evaluation pending M1–M2 |
 
 ---
 
 ## Immediate Next Steps
 
-1. Scaffold and build the **React + Vite dashboard** (**M8**) in `frontend/`.
-2. Confirm hardware details (ESP32/ESP8266 board variants, LoRa chip/frequency band, HC-SR04 voltage divider) to implement and flash **M1–M2** firmware.
+1. Confirm hardware details (ESP32/ESP8266 board variants, LoRa chip/frequency band, HC-SR04 voltage divider) to implement and flash **M1–M2** firmware.
+2. Connect the physical ESP8266 gateway over USB serial and run the end-to-end demonstration workflow (PRD Section 22) with both `BIN_01` and virtual bins `BIN_02`–`BIN_05`.
