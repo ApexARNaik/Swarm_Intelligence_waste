@@ -32,11 +32,13 @@
 #define DHT_MIN_HUM_PCT 20.0f
 #define DHT_MAX_HUM_PCT 90.0f
 
-// MQ2 Gas Sensor (Raw 12-bit ADC only; never calibrated ppm)
-#define PIN_MQ2_AO 32
-#define MQ2_ADC_BITS 12
-#define MQ2_SAMPLE_COUNT 20
-#define MQ2_SAMPLE_DELAY_MS 5
+// MQ135 Gas Sensor (Raw 12-bit ADC only; never calibrated ppm)
+#define GAS_SENSOR_TYPE "MQ135"
+#define PIN_GAS_AO 32
+#define PIN_MQ2_AO PIN_GAS_AO
+#define GAS_ADC_BITS 12
+#define GAS_SAMPLE_COUNT 20
+#define GAS_SAMPLE_DELAY_MS 5
 
 // LoRa Ra-02 (SX1278) SPI Pins
 #define PIN_LORA_SCK 18

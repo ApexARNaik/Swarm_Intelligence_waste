@@ -626,6 +626,126 @@ class Database:
                 (bin_id,),
             ).fetchall()
 
+    def get_gas_baseline(self, bin_id: str) -> Optional[sqlite3.Row]:
+        """Return persisted gas baseline record for a bin if configured."""
+        with self.connection() as conn:
+            return conn.execute(
+                "SELECT * FROM gas_baselines WHERE bin_id = ?;",
+                (bin_id,),
+            ).fetchone()
+
+    def upsert_gas_baseline(
+        self,
+        *,
+        bin_id: str,
+        sensor_type: str,
+        baseline_raw: float,
+        sample_count: int,
+        elevated_relative_ratio: float,
+        notes: Optional[str] = None,
+        established_at: Optional[datetime] = None,
+    ) -> sqlite3.Row:
+        """Persist or update gas baseline across backend restarts."""
+        ts_iso = to_utc_iso(established_at or utc_now())
+        with self.connection() as conn:
+            exists = conn.execute(
+                "SELECT 1 FROM bins WHERE bin_id = ?;", (bin_id,)
+            ).fetchone()
+            if exists is None:
+                raise BinNotFoundError(f"Bin '{bin_id}' is not registered.")
+
+            conn.execute(
+                """
+                INSERT INTO gas_baselines (
+                    bin_id, sensor_type, baseline_raw, sample_count,
+                    elevated_relative_ratio, established_at, notes
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(bin_id) DO UPDATE SET
+                    sensor_type = excluded.sensor_type,
+                    baseline_raw = excluded.baseline_raw,
+                    sample_count = excluded.sample_count,
+                    elevated_relative_ratio = excluded.elevated_relative_ratio,
+                    established_at = excluded.established_at,
+                    notes = excluded.notes;
+                """,
+                (
+                    bin_id,
+                    sensor_type,
+                    baseline_raw,
+                    sample_count,
+                    elevated_relative_ratio,
+                    ts_iso,
+                    notes,
+                ),
+            )
+            row = conn.execute(
+                "SELECT * FROM gas_baselines WHERE bin_id = ?;", (bin_id,)
+            ).fetchone()
+            assert row is not None
+            return row
+
+    def delete_gas_baseline(self, bin_id: str) -> bool:
+        """Remove persisted gas baseline for a bin."""
+        with self.connection() as conn:
+            cur = conn.execute(
+                "DELETE FROM gas_baselines WHERE bin_id = ?;", (bin_id,)
+            )
+            return cur.rowcount > 0
+
+    def get_recent_valid_gas_readings(
+        self, bin_id: str, *, limit: int = 10
+    ) -> list[int]:
+        """Fetch recent valid non-null raw gas ADC readings newest-first."""
+        with self.connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT mq2_raw
+                FROM bin_readings
+                WHERE bin_id = ? AND mq2_raw IS NOT NULL
+                ORDER BY received_at DESC, reading_id DESC
+                LIMIT ?;
+                """,
+                (bin_id, limit),
+            ).fetchall()
+            return [int(r["mq2_raw"]) for r in rows]
+
+    def update_bin_gas_classification(
+        self,
+        *,
+        bin_id: str,
+        gas_indicator: GasIndicator,
+        status: BinStatus,
+        priority: float,
+        eligible: bool,
+        exclusion_reason: Optional[str],
+        operator_review_required: bool,
+    ) -> None:
+        """Reclassify current bin gas & priority state after baseline update."""
+        with self.connection() as conn:
+            conn.execute(
+                """
+                UPDATE bins
+                SET gas_indicator = ?,
+                    status = ?,
+                    priority = ?,
+                    eligible = ?,
+                    exclusion_reason = ?,
+                    operator_review_required = ?,
+                    updated_at = ?
+                WHERE bin_id = ?;
+                """,
+                (
+                    gas_indicator.value,
+                    status.value,
+                    priority,
+                    1 if eligible else 0,
+                    exclusion_reason,
+                    1 if operator_review_required else 0,
+                    to_utc_iso(utc_now()),
+                    bin_id,
+                ),
+            )
+
 
 def parse_validity_json(raw: str) -> SensorValidity:
     """Deserialize validity_json safely."""

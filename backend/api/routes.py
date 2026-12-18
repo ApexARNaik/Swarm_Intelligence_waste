@@ -11,6 +11,8 @@ from backend.models.records import (
     BinDetailResponse,
     BinHistoryResponse,
     BinsListResponse,
+    GasBaselineRequest,
+    GasBaselineResponse,
     HealthResponse,
 )
 from backend.optimization.service import (
@@ -94,6 +96,34 @@ def get_bin_history(
 ) -> BinHistoryResponse:
     """Return paginated historical readings for a specific bin."""
     return service.get_bin_history(bin_id, limit=limit, offset=offset)
+
+
+@router.get("/bins/{bin_id}/gas-baseline", response_model=GasBaselineResponse)
+def get_bin_gas_baseline(
+    bin_id: str,
+    service: TelemetryService = Depends(get_telemetry_service),
+) -> GasBaselineResponse:
+    """Return persisted gas sensor baseline configuration and deviation."""
+    return service.get_gas_baseline(bin_id)
+
+
+@router.post("/bins/{bin_id}/gas-baseline", response_model=GasBaselineResponse)
+def set_bin_gas_baseline(
+    bin_id: str,
+    payload: Optional[GasBaselineRequest] = Body(default=None),
+    service: TelemetryService = Depends(get_telemetry_service),
+) -> GasBaselineResponse:
+    """Capture and persist a normal gas baseline for relative threshold alerts."""
+    return service.set_gas_baseline(bin_id, payload)
+
+
+@router.delete("/bins/{bin_id}/gas-baseline", response_model=GasBaselineResponse)
+def clear_bin_gas_baseline(
+    bin_id: str,
+    service: TelemetryService = Depends(get_telemetry_service),
+) -> GasBaselineResponse:
+    """Clear persisted gas baseline and restore unconfigured state."""
+    return service.clear_gas_baseline(bin_id)
 
 
 @router.get("/simulation/status", response_model=SimulationStatusResponse)

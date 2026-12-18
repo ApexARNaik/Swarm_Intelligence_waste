@@ -91,22 +91,22 @@ inline float calculateDiagnosticFillPercent(float distanceCm) {
   return pct;
 }
 
-inline bool readMq2RawAveraged(int& outRaw) {
+inline bool readGasRawAveraged(int& outRaw) {
   long sum = 0;
-  int maxAdc = (1 << MQ2_ADC_BITS) - 1;
+  int maxAdc = (1 << GAS_ADC_BITS) - 1;
 
-  for (int i = 0; i < MQ2_SAMPLE_COUNT; ++i) {
-    int sample = analogRead(PIN_MQ2_AO);
+  for (int i = 0; i < GAS_SAMPLE_COUNT; ++i) {
+    int sample = analogRead(PIN_GAS_AO);
     if (sample < 0 || sample > maxAdc) {
       return false;
     }
     sum += sample;
-    if (i + 1 < MQ2_SAMPLE_COUNT) {
-      delay(MQ2_SAMPLE_DELAY_MS);
+    if (i + 1 < GAS_SAMPLE_COUNT) {
+      delay(GAS_SAMPLE_DELAY_MS);
     }
   }
 
-  outRaw = static_cast<int>(sum / MQ2_SAMPLE_COUNT);
+  outRaw = static_cast<int>(sum / GAS_SAMPLE_COUNT);
   return true;
 }
 
@@ -118,8 +118,8 @@ inline SensorSnapshot acquireAllSensors(DHT& dht) {
   snap.diagnosticFillPct =
       snap.distanceValid ? calculateDiagnosticFillPercent(snap.distanceCm) : 0.0f;
 
-  // 2. MQ2 raw 12-bit ADC (20-sample average, 5 ms spacing)
-  snap.mq2Valid = readMq2RawAveraged(snap.mq2Raw);
+  // 2. MQ135 raw 12-bit ADC (20-sample average, 5 ms spacing)
+  snap.mq2Valid = readGasRawAveraged(snap.mq2Raw);
 
   // 3. DHT11 temperature and humidity (validated independently; never substitute 0)
   float t = dht.readTemperature();

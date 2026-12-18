@@ -186,6 +186,20 @@ def test_aco_convergence_seed_reproducibility_and_exact_comparison() -> None:
     best_costs = [pt.best_cost for pt in run1.convergence_history]
     assert best_costs == sorted(best_costs, reverse=True)
 
+    # Bounded optimization trace contains real ant tours & pheromone matrices
+    assert run1.trace.node_ids == ["DEPOT", *eligible]
+    assert run1.trace.candidate_routes_evaluated == 20 * 50
+    assert len(run1.trace.sampled_iterations) == 20
+    assert run1.trace.sampled_iterations[0].iteration == 1
+    assert run1.trace.sampled_iterations[-1].iteration == 50
+    for step in run1.trace.sampled_iterations:
+        assert len(step.sampled_ant_tours) >= 1
+        assert len(step.pheromone_matrix) == len(run1.trace.node_ids)
+        assert step.min_pheromone >= aco_cfg.min_pheromone - 1e-4
+        assert step.max_pheromone <= aco_cfg.max_pheromone + 1e-4
+        for tour in step.sampled_ant_tours:
+            validate_tour(tour, depot_id="DEPOT", eligible_ids=eligible)
+
     for res in (fixed, nn, exact, run1.result):
         validate_tour(res.route, depot_id="DEPOT", eligible_ids=eligible)
 
@@ -300,6 +314,9 @@ def test_route_api_endpoints_and_offline_exclusion(tmp_path: Path) -> None:
         assert "BIN_03" not in opt_data["route"]
         assert "BIN_05" not in opt_data["route"]
         assert len(opt_data["convergence_history"]) == 50
+        assert opt_data["candidate_routes_evaluated"] == 1000
+        assert opt_data["aco_trace"] is not None
+        assert len(opt_data["aco_trace"]["sampled_iterations"]) == 20
 
         excluded_map = {e["bin_id"]: e for e in opt_data["excluded_bins"]}
         assert excluded_map["BIN_03"]["status"] == "OFFLINE"
@@ -323,6 +340,8 @@ def test_route_api_endpoints_and_offline_exclusion(tmp_path: Path) -> None:
         assert comp["exact_optimal"]["algorithm"] == "EXACT_OPTIMAL"
         assert comp["all_bin_reference"]["algorithm"] == "ALL_BIN_FIXED"
         assert comp["all_bin_reference"]["visited_bins"] == 5
+        assert comp["candidate_routes_evaluated"] == 1000
+        assert comp["aco_trace"] is not None
 
         # Collection event on BIN_04 triggers recalculation & removes BIN_04 from eligible route
         col_resp = client.post("/api/collection/events", json={"bin_id": "BIN_04"})
@@ -337,7 +356,7 @@ def test_dynamic_debouncing_and_concurrent_run_serialization(tmp_path: Path) -> 
         app_env="test",
         database_path=str(tmp_path / "debounce.db"),
         serial_port="",
-        optimizer_debounce_sec=0.25,
+        optimizer_debounce_sec=1.0,
     )
     with TestClient(create_app(settings_override=settings)) as client:
         routing = client.app.state.routing_service
@@ -347,16 +366,20 @@ def test_dynamic_debouncing_and_concurrent_run_serialization(tmp_path: Path) -> 
         count_after_first = routing.optimization_count
         assert count_after_first == 1
 
-        # Rapid burst of material changes inside 0.25s debounce window
+        # Wait for debounce timer from normal_operation's remaining bins to flush if scheduled
+        time.sleep(1.15)
+        base_count = routing.optimization_count
+
+        # Rapid burst of material changes inside 1.0s debounce window
         client.patch("/api/simulation/bins/BIN_02", json={"fill_percent": 82.0})
         client.patch("/api/simulation/bins/BIN_03", json={"fill_percent": 88.0})
         client.patch("/api/simulation/bins/BIN_04", json={"fill_percent": 91.0})
 
         # Should not have executed 3 separate synchronous optimizations yet
-        assert routing.optimization_count == 1
-        time.sleep(0.4)
+        assert routing.optimization_count == base_count
+        time.sleep(1.15)
         # Debounced timer coalesced the burst into a single recalculation
-        assert routing.optimization_count == 2
+        assert routing.optimization_count == base_count + 1
         curr = client.get("/api/route/current").json()
         assert set(curr["eligible_bin_ids"]) == {"BIN_02", "BIN_03", "BIN_04"}
 
@@ -375,4 +398,4 @@ def test_dynamic_debouncing_and_concurrent_run_serialization(tmp_path: Path) -> 
         for t in threads:
             t.join()
         assert not errors
-        assert routing.optimization_count == 6
+        assert routing.optimization_count == base_count + 5

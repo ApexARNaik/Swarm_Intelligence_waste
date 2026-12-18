@@ -34,8 +34,14 @@ export interface BinDetail {
   current_fill_percent: number | null;
   current_temperature_c: number | null;
   current_humidity_percent: number | null;
+  gas_sensor_type: string;
+  gas_raw: number | null;
   current_mq2_raw: number | null;
   gas_indicator: GasIndicator;
+  gas_baseline_raw: number | null;
+  gas_deviation_percent: number | null;
+  gas_baseline_configured: boolean;
+  gas_status_label: string;
   status: BinStatus;
   priority: number;
   eligible: boolean;
@@ -67,6 +73,8 @@ export interface BinReadingRecord {
   received_at: string;
   distance_cm: number | null;
   fill_percent: number | null;
+  gas_sensor_type: string;
+  gas_raw: number | null;
   mq2_raw: number | null;
   temperature_c: number | null;
   humidity_percent: number | null;
@@ -86,6 +94,28 @@ export interface BinHistoryResponse {
   limit: number;
   offset: number;
   readings: BinReadingRecord[];
+}
+
+export interface GasBaselineResponse {
+  bin_id: string;
+  sensor_type: string;
+  configured: boolean;
+  baseline_raw: number | null;
+  sample_count: number;
+  elevated_relative_ratio: number;
+  established_at: string | null;
+  current_gas_raw: number | null;
+  deviation_percent: number | null;
+  gas_indicator: GasIndicator;
+  gas_status_label: string;
+  notes: string | null;
+}
+
+export interface GasBaselineRequest {
+  sample_window?: number;
+  manual_baseline_raw?: number;
+  elevated_relative_ratio?: number;
+  notes?: string;
 }
 
 export interface DatabaseHealth {
@@ -140,6 +170,26 @@ export interface ConvergencePoint {
   best_urgency_delay: number;
 }
 
+export interface ACOTraceIteration {
+  iteration: number;
+  iteration_best_route: string[];
+  iteration_best_cost: number;
+  global_best_route: string[];
+  global_best_cost: number;
+  global_best_distance_km: number;
+  global_best_urgency_delay: number;
+  sampled_ant_tours: string[][];
+  pheromone_matrix: number[][];
+  min_pheromone: number;
+  max_pheromone: number;
+}
+
+export interface OptimizationTrace {
+  node_ids: string[];
+  candidate_routes_evaluated: number;
+  sampled_iterations: ACOTraceIteration[];
+}
+
 export interface ExcludedBinInfo {
   bin_id: string;
   status: BinStatus;
@@ -162,7 +212,9 @@ export interface RouteCurrentResponse {
   distance_basis: string;
   created_at: string;
   trigger_reason: string;
+  candidate_routes_evaluated: number;
   convergence_history: ConvergencePoint[];
+  aco_trace: OptimizationTrace | null;
   parameters: Record<string, unknown>;
   excluded_bins: ExcludedBinInfo[];
 }
@@ -191,7 +243,10 @@ export interface RouteComparisonResponse {
   algorithms: RouteResult[];
   exact_optimal: RouteResult | null;
   all_bin_reference: RouteResult | null;
+  candidate_routes_evaluated: number;
   aco_convergence_history: ConvergencePoint[];
+  aco_trace: OptimizationTrace | null;
+  aco_parameters: Record<string, unknown>;
 }
 
 export interface SimulatedBinState {

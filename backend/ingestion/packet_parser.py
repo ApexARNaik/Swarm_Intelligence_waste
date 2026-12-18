@@ -105,6 +105,7 @@ def frame_to_telemetry_ingest(
 ) -> TelemetryIngest:
     """Convert validated GatewaySerialFrame into normalized TelemetryIngest (source=PHYSICAL)."""
     payload = frame.payload
+    raw_gas = payload.raw_gas_adc
     return TelemetryIngest(
         bin_id=payload.id,
         source=BinSource.PHYSICAL,
@@ -114,7 +115,9 @@ def frame_to_telemetry_ingest(
         received_at=received_at or utc_now(),
         distance_cm=payload.d_cm,
         fill_percent=None,  # Authoritative conversion happens in TelemetryService
-        mq2_raw=payload.mq2,
+        gas_sensor_type="MQ135",
+        gas_raw=raw_gas,
+        mq2_raw=raw_gas,
         gas_indicator=None,
         temperature_c=payload.temp_c,
         humidity_percent=payload.rh,

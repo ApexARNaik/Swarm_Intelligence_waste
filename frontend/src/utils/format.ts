@@ -1,4 +1,4 @@
-import type { BinStatus, GasIndicator } from "../types/api";
+import type { BinStatus } from "../types/api";
 
 export function formatUtcTime(iso: string | null): string {
   if (!iso) return "Never";
@@ -40,10 +40,12 @@ export function statusColor(status: BinStatus): string {
   }
 }
 
-export function gasTone(indicator: GasIndicator): "normal" | "elevated" | "unknown" {
-  if (indicator === "ELEVATED") return "elevated";
-  if (indicator === "NORMAL") return "normal";
-  return "unknown";
+export function gasToneFromLabel(
+  label: string
+): "normal" | "elevated" | "unconfigured" {
+  if (label === "ELEVATED") return "elevated";
+  if (label === "NORMAL") return "normal";
+  return "unconfigured";
 }
 
 export function algorithmLabel(algorithm: string): string {
@@ -61,4 +63,12 @@ export function algorithmLabel(algorithm: string): string {
     default:
       return algorithm;
   }
+}
+
+export function percentImprovement(
+  baselineVal: number,
+  candidateVal: number
+): number | null {
+  if (baselineVal <= 0) return null;
+  return ((baselineVal - candidateVal) / baselineVal) * 100.0;
 }

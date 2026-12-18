@@ -18,7 +18,7 @@ Both `firmware/esp32_bin/esp32_bin.ino` and `firmware/esp8266_gateway/esp8266_ga
 ```
 - `d_cm` is the filtered ultrasonic distance in cm; authoritative `fill_percent` calculation (`40 cm` empty, `10 cm` full) is performed in the Python backend.
 - Use JSON `null` (never `0` or `-1`) for any failed or timed-out sensor reading.
-- `mq2` is raw 12-bit ADC (`0..4095`, 20-sample average), never calibrated ppm.
+- `mq2` is the legacy wire key carrying the physical **MQ135** raw 12-bit ADC (`0..4095`, 20-sample average) for backward compatibility; never interpret as calibrated ppm.
 
 ## 3. ESP8266 USB Serial Output (`115200` baud, `\n`-terminated)
 - Startup ready marker: `GATEWAY_READY gateway_id=GW_01`

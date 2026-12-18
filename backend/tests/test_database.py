@@ -21,6 +21,7 @@ def test_sqlite_wal_mode_and_schema(db: Database) -> None:
         "bin_readings",
         "bins",
         "collection_events",
+        "gas_baselines",
         "route_snapshots",
         "routes",
     ]

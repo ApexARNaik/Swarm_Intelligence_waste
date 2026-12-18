@@ -3,6 +3,8 @@ import { apiClient, ApiError } from "../api/client";
 import type {
   BinDetail,
   BinHistoryResponse,
+  GasBaselineRequest,
+  GasBaselineResponse,
   HealthResponse,
   RouteComparisonResponse,
   RouteCurrentResponse,
@@ -16,6 +18,7 @@ export interface DashboardState {
   currentRoute: RouteCurrentResponse | null;
   comparison: RouteComparisonResponse | null;
   simulation: SimulationStatusResponse | null;
+  gasBaseline: GasBaselineResponse | null;
   selectedBinId: string | null;
   selectedHistory: BinHistoryResponse | null;
   loading: boolean;
@@ -32,6 +35,7 @@ export function useWasteDashboard(pollIntervalMs = 4000) {
     currentRoute: null,
     comparison: null,
     simulation: null,
+    gasBaseline: null,
     selectedBinId: null,
     selectedHistory: null,
     loading: true,
@@ -46,13 +50,15 @@ export function useWasteDashboard(pollIntervalMs = 4000) {
       setState((prev) => ({ ...prev, loading: prev.bins.length === 0 }));
     }
     try {
-      const [health, binsRes, routeRes, compRes, simRes] = await Promise.all([
-        apiClient.getHealth(),
-        apiClient.getBins(),
-        apiClient.getCurrentRoute(),
-        apiClient.getRouteComparison(),
-        apiClient.getSimulationStatus(),
-      ]);
+      const [health, binsRes, routeRes, compRes, simRes, baselineRes] =
+        await Promise.all([
+          apiClient.getHealth(),
+          apiClient.getBins(),
+          apiClient.getCurrentRoute(),
+          apiClient.getRouteComparison(),
+          apiClient.getSimulationStatus(),
+          apiClient.getGasBaseline("BIN_01").catch(() => null),
+        ]);
 
       setState((prev) => ({
         ...prev,
@@ -61,6 +67,7 @@ export function useWasteDashboard(pollIntervalMs = 4000) {
         currentRoute: routeRes,
         comparison: compRes,
         simulation: simRes,
+        gasBaseline: baselineRes,
         selectedBinId: prev.selectedBinId ?? binsRes.bins[0]?.bin_id ?? null,
         loading: false,
         backendReachable: true,
@@ -86,7 +93,7 @@ export function useWasteDashboard(pollIntervalMs = 4000) {
   const loadBinHistory = useCallback(async (binId: string) => {
     setState((prev) => ({ ...prev, selectedBinId: binId }));
     try {
-      const history = await apiClient.getBinHistory(binId, 20);
+      const history = await apiClient.getBinHistory(binId, 15);
       setState((prev) => ({ ...prev, selectedHistory: history }));
     } catch {
       setState((prev) => ({ ...prev, selectedHistory: null }));
@@ -105,7 +112,12 @@ export function useWasteDashboard(pollIntervalMs = 4000) {
     if (state.selectedBinId && state.backendReachable) {
       void loadBinHistory(state.selectedBinId);
     }
-  }, [state.selectedBinId, state.lastRefreshedAt, state.backendReachable, loadBinHistory]);
+  }, [
+    state.selectedBinId,
+    state.lastRefreshedAt,
+    state.backendReachable,
+    loadBinHistory,
+  ]);
 
   const runAction = useCallback(
     async (fn: () => Promise<unknown>) => {
@@ -128,7 +140,9 @@ export function useWasteDashboard(pollIntervalMs = 4000) {
     refreshAll,
     selectBin: loadBinHistory,
     optimizeRoute: (seed?: number) =>
-      runAction(() => apiClient.optimizeRoute(seed !== undefined ? { seed } : undefined)),
+      runAction(() =>
+        apiClient.optimizeRoute(seed !== undefined ? { seed } : undefined)
+      ),
     startSimulation: () => runAction(() => apiClient.startSimulation()),
     stopSimulation: () => runAction(() => apiClient.stopSimulation()),
     resetSimulation: () => runAction(() => apiClient.resetSimulation()),
@@ -137,6 +151,12 @@ export function useWasteDashboard(pollIntervalMs = 4000) {
     patchSimulatedBin: (binId: string, patch: SimulationBinPatch) =>
       runAction(() => apiClient.patchSimulatedBin(binId, patch)),
     collectBin: (binId: string) =>
-      runAction(() => apiClient.recordCollection(binId, "Operator dashboard collection")),
+      runAction(() =>
+        apiClient.recordCollection(binId, "Operator dashboard collection")
+      ),
+    setGasBaseline: (binId = "BIN_01", req?: GasBaselineRequest) =>
+      runAction(() => apiClient.setGasBaseline(binId, req)),
+    clearGasBaseline: (binId = "BIN_01") =>
+      runAction(() => apiClient.clearGasBaseline(binId)),
   };
 }

@@ -81,8 +81,14 @@ class LoRaPacketV1(BaseModel):
     seq: int = Field(..., ge=0)
     d_cm: Optional[float] = Field(default=None, ge=0.0)
     mq2: Optional[int] = Field(default=None, ge=0)
+    gas: Optional[int] = Field(default=None, ge=0)
     temp_c: Optional[float] = None
     rh: Optional[float] = Field(default=None, ge=0.0, le=100.0)
+
+    @property
+    def raw_gas_adc(self) -> Optional[int]:
+        """Return generic gas ADC value from either `gas` or legacy `mq2` key."""
+        return self.gas if self.gas is not None else self.mq2
 
 
 class GatewaySerialFrame(BaseModel):
@@ -109,6 +115,8 @@ class TelemetryIngest(BaseModel):
     received_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     distance_cm: Optional[float] = Field(default=None, ge=0.0)
     fill_percent: Optional[float] = Field(default=None, ge=0.0, le=100.0)
+    gas_sensor_type: Optional[str] = None
+    gas_raw: Optional[int] = Field(default=None, ge=0)
     mq2_raw: Optional[int] = Field(default=None, ge=0)
     gas_indicator: Optional[GasIndicator] = None
     temperature_c: Optional[float] = None
@@ -125,7 +133,10 @@ class TelemetryIngest(BaseModel):
 
     @model_validator(mode="after")
     def validate_source_constraints(self) -> "TelemetryIngest":
-        """Enforce physical/simulated isolation and virtual radio-field rules."""
+        """Sync gas_raw/mq2_raw aliases and enforce physical/simulated isolation."""
+        resolved_gas = self.gas_raw if self.gas_raw is not None else self.mq2_raw
+        self.gas_raw = resolved_gas
+        self.mq2_raw = resolved_gas
         if self.source == BinSource.SIMULATED:
             if self.bin_id == "BIN_01":
                 raise ValueError("Simulated telemetry must never target BIN_01.")
@@ -158,6 +169,8 @@ class NormalizedObservation(BaseModel):
     received_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     distance_cm: Optional[float] = Field(default=None, ge=0.0)
     fill_percent: Optional[float] = Field(default=None, ge=0.0, le=100.0)
+    gas_sensor_type: str = "MQ135"
+    gas_raw: Optional[int] = Field(default=None, ge=0)
     mq2_raw: Optional[int] = Field(default=None, ge=0)
     gas_indicator: GasIndicator = GasIndicator.UNKNOWN
     temperature_c: Optional[float] = None
@@ -174,7 +187,10 @@ class NormalizedObservation(BaseModel):
 
     @model_validator(mode="after")
     def validate_source_constraints(self) -> "NormalizedObservation":
-        """Enforce physical/simulated isolation and virtual radio-field rules."""
+        """Sync gas aliases and enforce physical/simulated isolation."""
+        resolved_gas = self.gas_raw if self.gas_raw is not None else self.mq2_raw
+        self.gas_raw = resolved_gas
+        self.mq2_raw = resolved_gas
         if self.source == BinSource.SIMULATED:
             if self.bin_id == "BIN_01":
                 raise ValueError("Simulated observations must never target BIN_01.")
@@ -208,8 +224,14 @@ class BinState(BaseModel):
     current_fill_percent: Optional[float] = Field(default=None, ge=0.0, le=100.0)
     current_temperature_c: Optional[float] = None
     current_humidity_percent: Optional[float] = Field(default=None, ge=0.0, le=100.0)
+    gas_sensor_type: str = "MQ135"
+    gas_raw: Optional[int] = Field(default=None, ge=0)
     current_mq2_raw: Optional[int] = Field(default=None, ge=0)
     gas_indicator: GasIndicator = GasIndicator.UNKNOWN
+    gas_baseline_raw: Optional[float] = Field(default=None, gt=0.0)
+    gas_deviation_percent: Optional[float] = None
+    gas_baseline_configured: bool = False
+    gas_status_label: str = "Baseline not set"
     status: BinStatus = BinStatus.OFFLINE
     priority: float = Field(default=0.0, ge=0.0, le=1.0)
     eligible: bool = False

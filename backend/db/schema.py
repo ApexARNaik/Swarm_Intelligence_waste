@@ -107,6 +107,17 @@ CREATE TABLE IF NOT EXISTS collection_events (
     FOREIGN KEY (route_id) REFERENCES routes (route_id) ON DELETE SET NULL
 );
 
+CREATE TABLE IF NOT EXISTS gas_baselines (
+    bin_id TEXT PRIMARY KEY,
+    sensor_type TEXT NOT NULL,
+    baseline_raw REAL NOT NULL CHECK (baseline_raw > 0.0),
+    sample_count INTEGER NOT NULL DEFAULT 1 CHECK (sample_count >= 1),
+    elevated_relative_ratio REAL NOT NULL DEFAULT 1.5 CHECK (elevated_relative_ratio > 1.0),
+    established_at TEXT NOT NULL,
+    notes TEXT,
+    FOREIGN KEY (bin_id) REFERENCES bins (bin_id) ON DELETE CASCADE
+);
+
 CREATE INDEX IF NOT EXISTS idx_bins_source_status
     ON bins (source, status);
 

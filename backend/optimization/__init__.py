@@ -1,6 +1,12 @@
 """Synthetic routing graph, objective cost, baseline routes, and ACO (PRD Sections 10–12)."""
 
-from backend.optimization.aco import ACORunOutput, ConvergencePoint, solve_aco
+from backend.optimization.aco import (
+    ACORunOutput,
+    ACOTraceIteration,
+    ConvergencePoint,
+    OptimizationTrace,
+    solve_aco,
+)
 from backend.optimization.baseline import (
     solve_exact_enumeration,
     solve_fixed_order,
@@ -25,10 +31,12 @@ from backend.optimization.service import (
 
 __all__ = [
     "ACORunOutput",
+    "ACOTraceIteration",
     "ConvergencePoint",
     "ExcludedBinInfo",
     "GraphNode",
     "NoRouteAvailableError",
+    "OptimizationTrace",
     "RouteComparisonResponse",
     "RouteCurrentResponse",
     "RouteEvaluation",

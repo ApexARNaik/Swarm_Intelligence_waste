@@ -2,23 +2,21 @@ import { useState } from "react";
 import {
   Activity,
   AlertTriangle,
-  BarChart3,
-  Cpu,
   Leaf,
   RefreshCw,
   Sliders,
+  Sparkles,
   Trash2,
 } from "lucide-react";
-import { AnalyticsView } from "./components/AnalyticsView";
-import { BinMonitorTable } from "./components/BinMonitorTable";
-import { CollectionMap } from "./components/CollectionMap";
+import { BinCardsGrid } from "./components/BinCardsGrid";
+import { CampusMap } from "./components/CampusMap";
 import { HardwareStatusPanel } from "./components/HardwareStatusPanel";
 import { RoutePanel } from "./components/RoutePanel";
 import { SimulationPanel } from "./components/SimulationPanel";
+import { SwarmIntelligenceView } from "./components/SwarmIntelligenceView";
 import { useWasteDashboard } from "./hooks/useWasteDashboard";
-import { formatUtcTime } from "./utils/format";
 
-type TabKey = "overview" | "analytics" | "controls";
+type TabKey = "overview" | "swarm" | "controls";
 
 export function App() {
   const [activeTab, setActiveTab] = useState<TabKey>("overview");
@@ -28,11 +26,6 @@ export function App() {
   const eligibleCount = dash.bins.filter((b) => b.eligible).length;
   const criticalCount = dash.bins.filter((b) => b.status === "CRITICAL").length;
 
-  const physicalConnected =
-    physicalBin !== null &&
-    physicalBin.status !== "OFFLINE" &&
-    physicalBin.status !== "STALE";
-
   return (
     <div className="app-shell">
       <header className="topbar">
@@ -41,10 +34,8 @@ export function App() {
             <Leaf size={20} />
           </div>
           <div>
-            <h1>Swarm Intelligence Smart Waste Collection</h1>
-            <p>
-              Hybrid ESP32/LoRa Physical Node + Virtual Simulation + ACO Routing
-            </p>
+            <h1>Swarm Waste Collection</h1>
+            <p>IoT LoRa Node + Simulated Fleet + ACO Routing</p>
           </div>
         </div>
 
@@ -59,11 +50,11 @@ export function App() {
           </button>
           <button
             type="button"
-            className={`nav-tab ${activeTab === "analytics" ? "active" : ""}`}
-            onClick={() => setActiveTab("analytics")}
+            className={`nav-tab ${activeTab === "swarm" ? "active" : ""}`}
+            onClick={() => setActiveTab("swarm")}
           >
-            <BarChart3 size={15} />
-            Algorithm Analytics
+            <Sparkles size={15} />
+            Swarm Intelligence
           </button>
           <button
             type="button"
@@ -71,7 +62,7 @@ export function App() {
             onClick={() => setActiveTab("controls")}
           >
             <Sliders size={15} />
-            Simulation & Hardware
+            Controls &amp; Diagnostics
           </button>
         </nav>
 
@@ -107,58 +98,44 @@ export function App() {
         </div>
       )}
 
-      {/* Summary Cards */}
-      <section className="kpi-grid" aria-label="System summary">
-        <div className="kpi-card">
-          <div className="kpi-label">
-            Total Bins
-            <Trash2 size={15} color="#15803d" />
-          </div>
-          <div className="kpi-value">{dash.bins.length}</div>
-          <div className="kpi-sub">
-            {dash.bins.filter((b) => b.source === "PHYSICAL").length} physical ·{" "}
-            {dash.bins.filter((b) => b.source === "SIMULATED").length} simulated
-          </div>
-        </div>
-
-        <div className="kpi-card">
-          <div className="kpi-label">
-            Bins Requiring Collection
-            <Activity size={15} color="#ea580c" />
-          </div>
-          <div className="kpi-value">{eligibleCount}</div>
-          <div className="kpi-sub">Fill &ge; 60% or elevated gas flag</div>
-        </div>
-
-        <div className="kpi-card">
-          <div className="kpi-label">
-            Critical Bins
-            <AlertTriangle size={15} color="#dc2626" />
-          </div>
-          <div className="kpi-value">{criticalCount}</div>
-          <div className="kpi-sub">Fill &ge; 80% threshold</div>
-        </div>
-
-        <div className="kpi-card">
-          <div className="kpi-label">
-            Physical Node (BIN_01)
-            <Cpu size={15} color={physicalConnected ? "#15803d" : "#64748b"} />
-          </div>
-          <div className="kpi-value">
-            {physicalBin ? physicalBin.status : "OFFLINE"}
-          </div>
-          <div className="kpi-sub">
-            Last packet: {formatUtcTime(physicalBin?.last_seen ?? null)}
-          </div>
-        </div>
-      </section>
-
       {dash.loading && dash.bins.length === 0 ? (
         <div className="panel">Loading telemetry from backend...</div>
       ) : activeTab === "overview" ? (
         <>
+          <section className="kpi-grid-3" aria-label="System summary">
+            <div className="kpi-card">
+              <div className="kpi-label">
+                Total Bins
+                <Trash2 size={15} color="#15803d" />
+              </div>
+              <div className="kpi-value">{dash.bins.length}</div>
+              <div className="kpi-sub">
+                {dash.bins.filter((b) => b.source === "PHYSICAL").length} physical ·{" "}
+                {dash.bins.filter((b) => b.source === "SIMULATED").length} virtual
+              </div>
+            </div>
+
+            <div className="kpi-card">
+              <div className="kpi-label">
+                Bins Requiring Collection
+                <Activity size={15} color="#ea580c" />
+              </div>
+              <div className="kpi-value">{eligibleCount}</div>
+              <div className="kpi-sub">Fill &ge; 60% or elevated gas</div>
+            </div>
+
+            <div className="kpi-card">
+              <div className="kpi-label">
+                Critical Bins
+                <AlertTriangle size={15} color="#dc2626" />
+              </div>
+              <div className="kpi-value">{criticalCount}</div>
+              <div className="kpi-sub">Fill &ge; 80% threshold</div>
+            </div>
+          </section>
+
           <div className="main-grid">
-            <CollectionMap
+            <CampusMap
               bins={dash.bins}
               currentRoute={dash.currentRoute}
               selectedBinId={dash.selectedBinId}
@@ -171,17 +148,20 @@ export function App() {
             />
           </div>
 
-          <BinMonitorTable
+          <BinCardsGrid
             bins={dash.bins}
             selectedBinId={dash.selectedBinId}
             selectedHistory={dash.selectedHistory}
             busy={dash.actionBusy}
             onSelectBin={(id) => void dash.selectBin(id)}
             onCollectBin={(id) => void dash.collectBin(id)}
+            onSetNormalBaseline={(id) => void dash.setGasBaseline(id)}
           />
         </>
-      ) : activeTab === "analytics" ? (
-        <AnalyticsView
+      ) : activeTab === "swarm" ? (
+        <SwarmIntelligenceView
+          bins={dash.bins}
+          currentRoute={dash.currentRoute}
           comparison={dash.comparison}
           busy={dash.actionBusy}
           onOptimizeWithSeed={(seed) => void dash.optimizeRoute(seed)}
@@ -200,6 +180,10 @@ export function App() {
           <HardwareStatusPanel
             health={dash.health}
             physicalBin={physicalBin}
+            gasBaseline={dash.gasBaseline}
+            busy={dash.actionBusy}
+            onSetNormalBaseline={() => void dash.setGasBaseline("BIN_01")}
+            onClearBaseline={() => void dash.clearGasBaseline("BIN_01")}
           />
         </div>
       )}

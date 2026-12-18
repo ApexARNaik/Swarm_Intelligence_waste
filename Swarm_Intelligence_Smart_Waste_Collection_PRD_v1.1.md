@@ -2,19 +2,19 @@
 
 | Document field | Details |
 |---|---|
-| Version | 1.1 |
+| Version | 1.1 (Synced with implemented prototype) |
 | Last updated | 2026-12-18 |
-| Status | Revised prototype scope; implementation status not yet verified |
+| Status | Software stack implemented & verified; firmware compiled (physical upload & bench verification pending) |
 | Domain | IoT, LoRa, Swarm Intelligence, Route Optimization |
-| Physical smart bins | 1 |
-| Gateway | 1 ESP8266 with LoRa |
-| Virtual smart bins | 4 by default; configurable |
+| Physical smart bins | 1 (`BIN_01`: ESP32 + HC-SR04 + MQ135 + DHT11 + Ra-02 SX1278) |
+| Gateway | 1 ESP8266 (NodeMCU v2) + Ra-02 SX1278 (`GW_01`) |
+| Virtual smart bins | 4 by default (`BIN_02`–`BIN_05`); configurable |
 | Optimization | Ant Colony Optimization (ACO) |
-| Backend and dashboard | FastAPI, SQLite, React |
+| Backend and dashboard | FastAPI, SQLite (WAL), React 19 + Vite + TypeScript |
 
 ## 1. Executive Summary
 
-The Swarm Intelligence Based Smart Waste Collection System combines a physical sensor-equipped waste bin with multiple software-simulated bins to demonstrate intelligent collection planning. The physical bin contains an ESP32, an ultrasonic sensor, an MQ2 gas sensor, a DHT11 temperature and humidity sensor, and a LoRa transceiver.
+The Swarm Intelligence Based Smart Waste Collection System combines a physical sensor-equipped waste bin with multiple software-simulated bins to demonstrate intelligent collection planning. The physical bin contains an ESP32, an HC-SR04 ultrasonic sensor, an MQ135 gas sensor, a DHT11 temperature and humidity sensor, and a Ra-02 (SX1278) LoRa transceiver.
 
 The ESP32 transmits sensor readings through LoRa to an ESP8266-based receiving gateway. The gateway forwards received packets to a laptop over USB serial. A Python backend integrates these live observations with virtual-bin readings, evaluates collection urgency, and uses Ant Colony Optimization to recommend an efficient collection route.
 
@@ -45,17 +45,17 @@ The proposed system addresses this by monitoring waste conditions, identifying b
 
 | Component | Quantity | Assignment |
 |---|---:|---|
-| ESP32 | 1 | Physical smart-bin controller |
-| ESP8266 | 1 | LoRa receiving gateway |
-| LoRa transceiver | 2 | One transmitter-side module and one receiver-side module |
-| Ultrasonic sensor | 1 | Fill-level measurement |
-| MQ2 gas sensor/module | 1 | Relative gas sensor response |
+| ESP32 | 1 | Physical smart-bin controller (`BIN_01`) |
+| ESP8266 (NodeMCU v2) | 1 | LoRa receiving gateway (`GW_01`) |
+| Ra-02 (SX1278) LoRa transceiver (433.92 MHz) | 2 | One transmitter-side module and one receiver-side module |
+| HC-SR04 ultrasonic sensor | 1 | Fill-level measurement |
+| MQ135 gas sensor/module | 1 | Relative gas sensor response (raw 12-bit ADC) |
 | DHT11 | 1 | Temperature and humidity |
-| Prototype container | 1 | Physical waste bin |
-| USB cables, suitable power supplies, jumper wires | As needed | Power and communication |
+| Prototype container (`40 cm` empty / `10 cm` full) | 1 | Physical waste bin |
+| USB cables, suitable power supplies, voltage divider, jumper wires | As needed | Power, level interfacing, and communication |
 | Laptop | 1 | Serial receiver, backend, simulator and dashboard |
 
-Assumption: the available ultrasonic sensor is an HC-SR04 or equivalent distance sensor. Confirm exact board and LoRa module models before assigning firmware pins or finalizing electrical connections.
+Confirmed hardware mappings and container dimensions (`D_empty = 40.0 cm`, `D_full = 10.0 cm`) are defined in `configs/hardware.yaml` and firmware `config.h` headers. Verify 3.3V power for both Ra-02 modules, attached antennas, a 5V-to-3.3V divider on HC-SR04 `ECHO`, and `AO <= 3.3V` on MQ135 before powering hardware.
 
 ### 4.2 Bin configuration
 
@@ -86,8 +86,8 @@ A larger deployment or these advanced features can be considered later without c
 
 ```mermaid
 flowchart TD
-  US[Ultrasonic sensor] --> N[ESP32 smart bin: BIN_01]
-  MQ[MQ2 gas sensor] --> N
+  US[HC-SR04 ultrasonic] --> N[ESP32 smart bin: BIN_01]
+  MQ[MQ135 gas sensor] --> N
   DH[DHT11 temperature and humidity] --> N
   N --> TX[LoRa transmitter]
   TX -->|LoRa wireless link| RX[LoRa receiver]
@@ -126,75 +126,81 @@ The physical bins perform distributed sensing, while the swarm optimization algo
 
 ### 6.1 ESP32 transmitter
 
-Responsibilities:
+Responsibilities (`firmware/esp32_bin/`):
 
-- Sample the ultrasonic sensor, MQ2 and DHT11.
-- Filter invalid sensor values and preserve per-sensor validity.
-- Attach the fixed ID BIN_01 and a monotonically increasing packet ID within each boot session.
-- Transmit a compact telemetry message via LoRa periodically.
-- Provide serial diagnostics for local sensor and transmission testing.
+- Sample the HC-SR04 ultrasonic sensor, MQ135 gas sensor, and DHT11.
+- Filter invalid sensor values and preserve per-sensor validity (emitting JSON `null` for failed/timed-out sensors).
+- Attach the fixed ID `BIN_01`, an `esp_random()` per-boot session ID (`boot`), and a monotonically increasing packet ID (`seq`) within each boot session.
+- Transmit a compact `json_v1` telemetry message via LoRa Ra-02 (`433.92 MHz`, `5 dBm`, `SF7`, `BW 125 kHz`, `CR 4/5`, sync word `0x12`, CRC enabled) periodically.
+- Provide serial diagnostics (`115200` baud) for local sensor and transmission testing.
 
-Default transmission interval: 5 seconds, configurable and subject to the chosen radio settings and applicable operating constraints.
+Default transmission interval: 10 seconds (`10,000 ms`, configurable via `TX_INTERVAL_MS` and `configs/hardware.yaml`), subject to the chosen radio settings and applicable operating constraints.
 
 ### 6.2 ESP8266 gateway
 
-Responsibilities:
+Responsibilities (`firmware/esp8266_gateway/`):
 
-- Initialize the receiving LoRa transceiver with matching radio parameters.
-- Receive packets and record available RSSI/SNR metadata.
-- Forward each validly received message to the laptop through USB serial.
-- Print a distinct gateway-ready message and recognizable telemetry framing.
+- Initialize the receiving Ra-02 LoRa transceiver with matching radio parameters (`433.92 MHz`, `SF7`, `BW 125 kHz`, `CR 4/5`, sync word `0x12`, CRC enabled).
+- Receive single-line JSON packets (<= 255 bytes), drop malformed/oversized frames safely, and record `rssi_dbm` and `snr_db` metadata.
+- Forward each validly received message to the laptop through USB serial at `115200` baud as `TELEMETRY:{...}`.
+- Print a distinct gateway-ready marker (`GATEWAY_READY gateway_id=GW_01`) and separate `[DIAG]`/`[WARN]`/`[ERR]` logs from machine-readable telemetry framing.
 - Avoid generating simulated bin readings or modifying the physical sensor readings.
 
 ### 6.3 Integration requirements
 
-- Configure both LoRa modules to use mutually compatible frequency, bandwidth, spreading factor, coding rate, sync word and packet format, as applicable to the exact hardware.
+- Confirmed radio configuration (must match on both nodes): Ra-02 (SX1278), `433.92 MHz`, `5 dBm` TX, `125 kHz` bandwidth, `SF7`, coding rate `4/5`, sync word `0x12`, CRC enabled.
 - Verify module frequency support and applicable radio regulations before transmission.
-- Verify power-supply capacity and signal voltage compatibility for ESP32, ESP8266 and the exact sensor/radio modules before wiring. Use level interfacing where required.
-- Define GPIO mappings in firmware configuration only after identifying the module pinouts.
-- USB serial is the default gateway-to-laptop connection; configure the serial port and baud rate rather than hardcoding a machine-specific COM port.
+- Verify power-supply capacity and signal voltage compatibility for ESP32, ESP8266, and the sensor/radio modules before wiring (3.3V-only supply on Ra-02 modules, antennas attached, 5V-to-3.3V voltage divider on HC-SR04 `ECHO`, `AO <= 3.3V` check on MQ135).
+- Confirmed GPIO mappings (defined in `configs/hardware.yaml` and firmware `config.h`):
+  - **ESP32 (`BIN_01`)**: HC-SR04 `TRIG=25`, `ECHO=26`; DHT11 `DATA=27`; MQ135 `AO=32`; Ra-02 VSPI `SCK=18`, `MISO=19`, `MOSI=23`, `NSS=21`, `RST=14`, `DIO0=22`.
+  - **ESP8266 (`GW_01`)**: Ra-02 SPI `SCK=14 (D5)`, `MISO=12 (D6)`, `MOSI=13 (D7)`, `NSS=5 (D1)`, `RST=16 (D0)`, `DIO0=4 (D2)`.
+- USB serial is the default gateway-to-laptop connection; configure `SERIAL_PORT` via `.env` (never hardcode machine-specific COM ports in code or YAML).
 - Keep diagnostic messages separate from machine-readable telemetry.
 
 ### 6.4 Sensor processing
 
-**Ultrasonic fill sensing**
+**Ultrasonic fill sensing (HC-SR04)**
 
-Measure the distance from the top-mounted sensor to the waste surface. Record an empty-container reference distance D_empty and a representative full-container distance D_full. Compute:
+Measure the distance from the top-mounted sensor to the waste surface using a 5-sample median filter (`30 ms` spacing, `2.0–400.0 cm` valid bounds, `30,000 us` timeout). Confirmed prototype container reference distances are `D_empty = 40.0 cm` and `D_full = 10.0 cm`. Authoritative fill computation in the Python backend uses:
 
 ```text
 fill_percent = 100 × (D_empty − D_current) / (D_empty − D_full)
 ```
 
-Require D_empty > D_full, reject timeouts/invalid echoes, and clamp valid estimates to 0–100%. Apply a short median filter to reduce fluctuations. This is an estimated fill percentage based on surface height, not a measurement of true waste volume or mass.
+Require `D_empty > D_full`, reject timeouts/invalid echoes, and clamp valid estimates to `0–100%`. This is an estimated fill percentage based on surface height, not a measurement of true waste volume or mass.
 
-**MQ2 gas sensing**
+**MQ135 gas sensing**
 
-Store the raw ADC response (mq2_raw) and optionally compare the filtered response against an established normal-condition baseline. A configurable relative-change threshold may flag an elevated sensor response. Allow sensor stabilization and obtain the baseline under ordinary conditions. Do not report raw ADC readings as ppm, toxicity, verified decomposition, or evidence of a hazardous atmosphere. If a baseline is unavailable, display the raw reading and an UNKNOWN gas indicator.
+Sample raw 12-bit ADC (`0..4095`, 20-sample average with `5 ms` spacing, `60 s` warmup) on GPIO 32 and store `mq2_raw` / `gas_raw` (`gas_sensor_type = "MQ135"`). Optionally compare the reading against a stored normal-condition baseline (`gas_baselines` table or `configs/hardware.yaml`); a configurable `elevated_relative_ratio` (default `1.5`) flags an `ELEVATED` indicator. Do not report raw ADC readings as ppm, toxicity, verified decomposition, or evidence of a hazardous atmosphere. If a baseline is unavailable, display the raw reading and an `UNKNOWN` gas indicator.
 
 **DHT11 environmental sensing**
 
-Record temperature (°C) and relative humidity (%). Treat failed readings as unavailable rather than substituting zero. Display these values as contextual environmental conditions; thresholds, if configured, are demonstration indicators and not hazard diagnoses.
+Record temperature (`0.0–50.0 °C`) and relative humidity (`20.0–90.0%`) after a `2,000 ms` startup settle. Treat out-of-range or failed readings as unavailable (`null`) rather than substituting zero. Display these values as contextual environmental conditions; thresholds, if configured, are demonstration indicators and not hazard diagnoses.
 
 ## 7. Telemetry Design
 
-### 7.1 LoRa packet
+### 7.1 LoRa packet and gateway serial framing
 
-Illustrative compact JSON payload (example numbers are not experimental readings):
+Illustrative compact `json_v1` LoRa payload (example numbers are not experimental readings; `mq2` is the legacy wire key carrying the physical MQ135 raw 12-bit ADC, with optional `gas` alias supported by the parser):
 
 ```json
 {
   "v": 1,
   "id": "BIN_01",
-  "boot": "A7",
+  "boot": "A7F2",
   "seq": 42,
-  "d_cm": 8.7,
+  "d_cm": 16.6,
   "mq2": 740,
   "temp_c": 27.0,
   "rh": 65.0
 }
 ```
 
-Unavailable readings are null or accompanied by an explicit validity indicator. Keep messages within the packet limits of the selected radio implementation; a compact delimited encoding may be substituted if needed.
+Unavailable readings are `null` and tracked with explicit per-field validity flags in the backend. Keep messages within the 255-byte SX1278 packet limit (`firmware/common/telemetry_protocol.md`). The ESP8266 gateway wraps each valid LoRa frame for USB serial transmission as:
+
+```text
+TELEMETRY:{"gateway_id":"GW_01","rssi_dbm":-72,"snr_db":8.5,"payload":{"v":1,"id":"BIN_01","boot":"A7F2","seq":42,"d_cm":16.6,"mq2":740,"temp_c":27.0,"rh":65.0}}
+```
 
 ### 7.2 Normalized backend observation
 
@@ -203,21 +209,23 @@ Unavailable readings are null or accompanied by an explicit validity indicator. 
   "bin_id": "BIN_01",
   "source": "PHYSICAL",
   "gateway_id": "GW_01",
-  "boot_id": "A7",
+  "boot_id": "A7F2",
   "packet_id": 42,
   "received_at": "2026-12-18T09:00:00Z",
-  "distance_cm": 8.7,
+  "distance_cm": 16.6,
   "fill_percent": 78.0,
+  "gas_sensor_type": "MQ135",
+  "gas_raw": 740,
   "mq2_raw": 740,
   "gas_indicator": "NORMAL",
   "temperature_c": 27.0,
   "humidity_percent": 65.0,
   "rssi_dbm": -72,
-  "snr_db": null
+  "snr_db": 8.5
 }
 ```
 
-Values above illustrate the schema only; fill percentage is determined using the actual container configuration. Received time is assigned by the laptop in UTC. Source type is assigned by the trusted ingestion path, not inferred from sensor values.
+Values above illustrate the schema only (`16.6 cm` corresponds to `78.0%` fill for `D_empty = 40.0 cm`, `D_full = 10.0 cm`). Received time is assigned by the laptop in UTC. Source type is assigned by the trusted ingestion path, not inferred from sensor values.
 
 ### 7.3 Data quality
 
@@ -234,12 +242,12 @@ The simulator is an integral part of the revised MVP, not an optional fallback. 
 
 ### 8.1 Configuration
 
-- Default virtual bins: BIN_02 through BIN_05.
-- Fixed, explicitly configured sample locations on a campus-style map.
-- Configurable initial fill level and fill rate.
+- Default virtual bins: `BIN_02` through `BIN_05` (`configs/bins.yaml`).
+- Fixed, explicitly configured sample locations on a local planar campus-style map (`DEPOT` at `(0.0, 0.0)` and `BIN_01`–`BIN_05`).
+- Configurable initial fill level and fill rate (`fill_rate_per_min`).
 - Configurable raw gas response, temperature, humidity and sensor validity.
-- Configurable update interval and seeded random variation for reproducible scenarios.
-- Enable/disable simulation and reset virtual states independently of physical data.
+- Configurable update interval (`5.0 s` default) and seeded random variation (`random_seed: 42`) for reproducible scenarios (`11` predefined scenarios in `configs/scenarios.yaml`).
+- Enable/disable/start/stop simulation and reset virtual states independently of physical data.
 
 ### 8.2 Supported events
 
@@ -273,7 +281,7 @@ Use a fill-dominant rule applicable to both physical and virtual bins:
 
 ```text
 F = fill_percent / 100
-G = 1 if elevated relative MQ2 response is valid, otherwise 0
+G = 1 if elevated relative gas response (MQ135/simulated) is valid, otherwise 0
 A = min(hours_since_last_service / reference_hours, 1) if available
 priority = 0.80 × F + 0.15 × G + 0.05 × A
 ```
@@ -308,7 +316,7 @@ Implement two deterministic baselines:
 1. **Fixed-order route:** visit eligible bins in their configured ID order, returning to the depot.
 2. **Nearest Neighbor:** start at the depot, select the nearest unvisited eligible bin repeatedly, and return to the depot.
 
-A separate traditional all-bin fixed route may illustrate the impact of eligibility selection. Clearly distinguish this scenario from fair routing-algorithm comparisons, which use the same eligible set.
+A separate traditional all-bin fixed route (`ALL_BIN_FIXED`) and exact permutation enumeration (`EXACT_OPTIMAL` for small `N`) are also supported as analytical references. Clearly distinguish all-bin tours from fair routing-algorithm comparisons, which use the same eligible set.
 
 ## 12. Ant Colony Optimization
 
@@ -358,7 +366,7 @@ Apply a positive lower bound to pheromone values and optionally cap their maximu
 
 ### 12.6 Proposed initial parameters
 
-| Parameter | Default |
+| Parameter | Default (`configs/routing.yaml`) |
 |---|---:|
 | Ants | 20 |
 | Iterations | 50 |
@@ -367,9 +375,10 @@ Apply a positive lower bound to pheromone values and optionally cap their maximu
 | Evaporation rho | 0.3 |
 | Q | 1.0 |
 | Initial pheromone | 1.0 |
-| Random seed | Configurable |
+| Min / Max pheromone | 0.01 / 10.0 |
+| Default seed | 42 (configurable) |
 
-These are starting values for implementation and experimentation, not tuned performance results.
+These are configured prototype defaults (`demo_vehicle_speed_kmh = 18.0`, `debounce_sec = 1.0`, `material_priority_delta = 0.05`, `target_max_compute_ms = 2000`), not globally tuned production parameters.
 
 ### 12.7 Dynamic route updates
 
@@ -383,15 +392,15 @@ No load cell is available; therefore actual weight, load capacity and weight uti
 
 | Layer | Technology |
 |---|---|
-| ESP32 and ESP8266 firmware | Arduino IDE / C++ |
-| LoRa driver | Compatible Arduino library selected for exact modules |
-| USB serial ingestion | Python, pyserial |
+| ESP32 and ESP8266 firmware | Arduino C++ (`arduino-cli` / Arduino IDE) |
+| LoRa driver & sensors | `LoRa` (SX1278) + `DHT sensor library` |
+| USB serial ingestion | Python, `pyserial`, `serial_diag.py` |
 | Backend | Python, FastAPI, Pydantic, Uvicorn |
-| Database | SQLite |
-| Optimizer | Python, NumPy (optional NetworkX) |
-| Frontend | React + Vite |
-| Map/graph | Leaflet or local coordinate/graph visualization |
-| Tests | pytest and firmware/serial smoke tests |
+| Database | SQLite (WAL mode, `foreign_keys=ON`) |
+| Optimizer | Python, NumPy |
+| Frontend | React 19 + Vite + TypeScript (`lucide-react`) |
+| Map/graph | Custom SVG local planar coordinate map (`CollectionMap.tsx`) |
+| Tests | `pytest` (backend), `vitest` + `eslint` (frontend), `arduino-cli` compilation |
 
 All components run locally for the MVP.
 
@@ -399,17 +408,20 @@ All components run locally for the MVP.
 
 | Method | Endpoint | Purpose |
 |---|---|---|
-| GET | /api/health | Backend, serial/gateway and simulator health |
-| GET | /api/bins | Current physical and simulated bin states |
-| GET | /api/bins/{bin_id} | Bin detail and data quality |
-| GET | /api/bin-history/{bin_id} | Historical observations |
-| POST | /api/route/optimize | Recalculate routes from current snapshot |
-| GET | /api/route/current | Latest route and optimization metrics |
-| GET | /api/route/comparison | ACO and baseline results for matching snapshot |
-| POST | /api/simulation/scenario | Apply a virtual-bin scenario |
-| PATCH | /api/simulation/bins/{bin_id} | Change simulated properties only |
-| POST | /api/simulation/reset | Reset virtual bins |
-| POST | /api/collection/events | Record operator-confirmed collection |
+| GET | `/api/health` | Backend, SQLite WAL, serial/gateway and simulator health |
+| GET | `/api/bins` | Current physical and simulated bin states |
+| GET | `/api/bins/{bin_id}` | Bin detail and data quality |
+| GET | `/api/bin-history/{bin_id}` | Paginated historical observations |
+| POST | `/api/route/optimize` | Recalculate ACO and baseline routes from current snapshot |
+| GET | `/api/route/current` | Latest persisted ACO route and optimization metrics |
+| GET | `/api/route/comparison` | Fixed-Order, Nearest-Neighbor, and ACO results for matching snapshot |
+| GET | `/api/simulation/status` | Virtual-bin simulator status and configured virtual bin states |
+| POST | `/api/simulation/start` | Start periodic virtual-bin telemetry generation |
+| POST | `/api/simulation/stop` | Stop periodic virtual-bin telemetry generation |
+| POST | `/api/simulation/scenario` | Apply a predefined virtual-bin scenario |
+| PATCH | `/api/simulation/bins/{bin_id}` | Change simulated properties only (rejects `BIN_01`) |
+| POST | `/api/simulation/reset` | Reset virtual bins to default or scenario state |
+| POST | `/api/collection/events` | Record operator-confirmed collection (resets simulated fill only) |
 
 Physical observations enter via an internal serial ingestion service; simulation observations enter via the simulation service. A privileged telemetry API may be added later but is not required for USB serial operation. Operator controls must validate IDs and prevent writes to physical telemetry.
 
@@ -437,13 +449,14 @@ All numerical outputs above are illustrative schema examples only.
 
 | Table | Essential fields |
 |---|---|
-| bins | bin_id, source, location_x, location_y, current_fill_percent, current_temperature_c, current_humidity_percent, current_mq2_raw, gas_indicator, status, priority, last_seen, last_service_at |
-| bin_readings | reading_id, bin_id, source, received_at, distance_cm, fill_percent, mq2_raw, temperature_c, humidity_percent, gas_indicator, validity_json, gateway_id, boot_id, packet_id, rssi_dbm, snr_db |
-| routes | route_id, snapshot_id, created_at, algorithm, route_json, distance, distance_basis, estimated_time, urgency_delay_score, objective_cost, computation_ms, parameter_json |
-| route_snapshots | snapshot_id, created_at, eligible_bins_json, state_json, distance_matrix_version |
-| collection_events | event_id, bin_id, source, route_id, collected_at, notes |
+| `bins` | `bin_id, label, source, location_x, location_y, d_empty_cm, d_full_cm, current_distance_cm, current_fill_percent, current_temperature_c, current_humidity_percent, current_mq2_raw, gas_indicator, status, priority, eligible, exclusion_reason, operator_review_required, is_online, validity_json, last_seen, last_service_at, gateway_id, boot_id, packet_id, rssi_dbm, snr_db, created_at, updated_at` |
+| `bin_readings` | `reading_id, bin_id, source, received_at, distance_cm, fill_percent, mq2_raw, temperature_c, humidity_percent, gas_indicator, validity_json, gateway_id, boot_id, packet_id, rssi_dbm, snr_db` |
+| `routes` | `route_id, snapshot_id, created_at, algorithm, route_json, distance, distance_basis, estimated_time, urgency_delay_score, objective_cost, computation_ms, parameter_json` |
+| `route_snapshots` | `snapshot_id, created_at, eligible_bins_json, state_json, distance_matrix_version` |
+| `collection_events` | `event_id, bin_id, source, route_id, collected_at, notes` |
+| `gas_baselines` | `bin_id, sensor_type, baseline_raw, sample_count, elevated_relative_ratio, established_at, notes` |
 
-Use source-consistent foreign keys, transactions for state/history updates, UTC timestamps, and a unique physical-packet identity constraint. Keep simulated readings distinguishable from measured observations in all exports.
+SQLite runs in WAL mode (`PRAGMA journal_mode=WAL`) with enforced foreign keys (`PRAGMA foreign_keys=ON`), transactions for state/history updates, UTC timestamps, and a unique partial index (`uq_bin_readings_physical_packet`) on `(bin_id, boot_id, packet_id)` for physical packets. Keep simulated readings distinguishable from measured observations in all exports.
 
 ## 16. Dashboard Requirements
 
@@ -466,7 +479,7 @@ Use source-consistent foreign keys, transactions for state/history updates, UTC 
 
 ### 16.3 Bin detail
 
-Show time-series fill, raw MQ2 response, temperature and humidity, status/priority history and the latest timestamp. Display RSSI/SNR only for the physical node and only when provided.
+Show time-series fill, raw gas response (MQ135 on `BIN_01` / simulated on virtual bins), temperature and humidity, status/priority history and the latest timestamp. Display RSSI/SNR only for the physical node and only when provided.
 
 ### 16.4 Simulation controls
 
@@ -480,7 +493,7 @@ Compare fixed order, nearest neighbor and ACO using distance, estimated travel t
 
 - Keep the serial ingestion worker independent from web request handling and optimization.
 - Recover automatically from transient serial disconnections where possible; expose connection errors and configurable reconnect behavior.
-- Use a configurable stale timeout, initially 30 seconds for a 5-second telemetry interval.
+- Use a configurable stale timeout, initially 30 seconds for the 10-second physical telemetry interval (`configs/hardware.yaml`).
 - Reject malformed packets and continue processing subsequent valid messages.
 - Never replace disconnected physical telemetry with virtual readings.
 - If optimization fails, retain the previous route labeled with its original generation timestamp and expose a fresh baseline route or an error; do not label stale routes as current.
@@ -495,7 +508,7 @@ Compare fixed order, nearest neighbor and ACO using distance, estimated travel t
 | Test | Acceptance |
 |---|---|
 | Ultrasonic empty, partially filled, full container | Correct direction of fill change, plausible repeatable distance readings |
-| MQ2 normal response | Raw ADC readings and stable reference available; indicator follows configured relative-change rule |
+| MQ135 normal response | Raw 12-bit ADC readings and stable reference available; indicator follows configured relative-change rule (`1.5×`) |
 | DHT11 | Valid temperature and relative humidity, failed samples flagged |
 | LoRa link | Physical packet received correctly through ESP8266 USB serial |
 | Disconnect/reconnect | Physical stale/offline state is visible; new valid telemetry restores online state |
@@ -537,27 +550,41 @@ Test the gas indicator using safe approved test methods or controlled software r
 | Physical packet reception | Received/expected sequence counts within a defined test interval where sequence continuity is verified |
 | Route recalculation latency | Time from accepted triggering event to updated route availability |
 
-Evaluate fixed order, nearest neighbor and ACO on identical graphs and snapshots. Run ACO with multiple recorded seeds and report mean, spread and best observed cost. Report both distance and urgency trade-offs: a route with higher distance can have lower total objective cost if urgent bins are served earlier. No guarantee that ACO always outperforms baselines is assumed.
+Evaluate fixed order, nearest neighbor and ACO on identical graphs and snapshots (`python -m backend.optimization.benchmark`, with synthetic benchmark results recorded in `docs/ACO_EVALUATION_RESULTS.md`). Run ACO with multiple recorded seeds and report mean, spread and best observed cost. Report both distance and urgency trade-offs: a route with higher distance can have lower total objective cost if urgent bins are served earlier. No guarantee that ACO always outperforms baselines is assumed.
 
 Use actual hardware logs and actual algorithm outputs. Clearly identify the software-generated scenario data and do not present simulated travel distance, fuel savings, emissions reduction or overflow reductions as observed real-world outcomes.
 
-## 20. Suggested Repository Structure
+## 20. Repository Structure
 
 ```text
-smart-waste-swarm/
 ├── firmware/
 │   ├── esp32_bin/
-│   │   └── esp32_bin.ino
+│   │   ├── esp32_bin.ino
+│   │   ├── config.h
+│   │   ├── sensors.h
+│   │   └── README.md
 │   ├── esp8266_gateway/
-│   │   └── esp8266_gateway.ino
+│   │   ├── esp8266_gateway.ino
+│   │   ├── config.h
+│   │   └── README.md
 │   └── common/
+│       └── telemetry_protocol.md
 ├── backend/
+│   ├── config.py
 │   ├── main.py
 │   ├── api/
+│   │   └── routes.py
+│   ├── db/
+│   │   ├── database.py
+│   │   └── schema.py
 │   ├── models/
+│   │   ├── records.py
+│   │   └── telemetry.py
 │   ├── ingestion/
-│   │   ├── serial_worker.py
-│   │   └── packet_parser.py
+│   │   ├── packet_parser.py
+│   │   ├── ports.py
+│   │   ├── serial_diag.py
+│   │   └── serial_worker.py
 │   ├── services/
 │   │   ├── telemetry.py
 │   │   └── priority.py
@@ -566,10 +593,19 @@ smart-waste-swarm/
 │   ├── optimization/
 │   │   ├── aco.py
 │   │   ├── baseline.py
-│   │   └── cost.py
+│   │   ├── benchmark.py
+│   │   ├── cost.py
+│   │   └── service.py
 │   └── tests/
 ├── frontend/
 │   ├── src/
+│   │   ├── api/client.ts
+│   │   ├── components/
+│   │   ├── hooks/useWasteDashboard.ts
+│   │   ├── types/api.ts
+│   │   ├── utils/format.ts
+│   │   ├── App.tsx
+│   │   └── App.test.tsx
 │   └── package.json
 ├── configs/
 │   ├── hardware.yaml
@@ -578,6 +614,7 @@ smart-waste-swarm/
 │   └── scenarios.yaml
 ├── data/
 ├── docs/
+├── PROJECT_STATUS.md
 ├── requirements.txt
 ├── .env.example
 └── README.md
@@ -585,20 +622,20 @@ smart-waste-swarm/
 
 ## 21. Implementation Milestones
 
-| Milestone | Deliverable | Acceptance criterion |
-|---|---|---|
-| M1 | ESP32 sensor node | Distance, MQ2 and DHT11 readings visible in serial monitor |
-| M2 | LoRa transmitter and ESP8266 gateway | Correct readings received on laptop via gateway serial |
-| M3 | Backend ingestion and SQLite | Physical readings validated, persisted and returned by API |
-| M4 | Virtual-bin simulator | Four configurable virtual bins coexist with BIN_01 |
-| M5 | Eligibility and priority engine | Bin states update from real and virtual observations |
-| M6 | Graph and baseline algorithms | Valid fixed-order and nearest-neighbor routes |
-| M7 | ACO | Valid priority-aware route and cost calculation |
-| M8 | Dashboard | Live telemetry, source labels, graph and comparison |
-| M9 | Dynamic events and resilience | Route updates and offline/reconnect behavior demonstrated |
-| M10 | Evaluation and documentation | Recorded hardware and algorithm tests; reproducible demo |
+| Milestone | Deliverable | Acceptance criterion | Current Status |
+|---|---|---|---|
+| M1 | ESP32 sensor node (`BIN_01`) | Distance, MQ135 and DHT11 readings visible in serial monitor | Compiled (`esp32:esp32:esp32`); bench upload pending |
+| M2 | LoRa transmitter and ESP8266 gateway (`GW_01`) | Correct readings received on laptop via gateway serial | Compiled (`esp8266:esp8266:nodemcuv2`); RF link test pending |
+| M3 | Backend ingestion and SQLite | Physical readings validated, persisted and returned by API | Done (verified via mocked/firmware-frame pytest) |
+| M4 | Virtual-bin simulator | Four configurable virtual bins coexist with `BIN_01` | Done (verified via pytest) |
+| M5 | Eligibility and priority engine | Bin states update from real and virtual observations | Done (verified via pytest) |
+| M6 | Graph and baseline algorithms | Valid fixed-order and nearest-neighbor routes | Done (verified via pytest) |
+| M7 | ACO | Valid priority-aware route and cost calculation | Done (verified via pytest & benchmark) |
+| M8 | Dashboard | Live telemetry, source labels, graph and comparison | Done (verified via vitest, eslint, build) |
+| M9 | Dynamic events and resilience | Route updates and offline/reconnect behavior demonstrated | Done (verified via pytest; physical reconnect pending) |
+| M10 | Evaluation and documentation | Recorded hardware and algorithm tests; reproducible demo | In Progress (synthetic ACO results recorded; hardware logs pending) |
 
-Available components are confirmed by the project owner. No implementation milestone is marked complete solely because the hardware is available.
+Available components are confirmed by the project owner. No implementation milestone is marked complete solely because the hardware is available or firmware compiles.
 
 ## 22. Demonstration Workflow
 
@@ -614,17 +651,17 @@ Available components are confirmed by the project owner. No implementation miles
 
 ## 23. Definition of Done
 
-- [ ] One physical ESP32 node reads all three available sensors.
-- [ ] ESP32-to-ESP8266 LoRa communication and gateway-to-laptop USB serial transfer work.
-- [ ] Backend receives and persists actual physical observations.
-- [ ] Four default virtual bins feed the same telemetry and routing engine.
-- [ ] Source type is visible and virtual data never replaces physical data.
-- [ ] Eligibility and priority calculation function for both sources.
-- [ ] Fixed-order, nearest-neighbor and ACO routes are implemented and compared.
-- [ ] Dynamic changes trigger valid route updates.
-- [ ] Dashboard displays live readings, offline conditions, route and comparison metrics.
-- [ ] Evaluation is recorded honestly, with a clear distinction between measured hardware results and simulated routing scenarios.
-- [ ] README contains setup, run and demonstration instructions.
+- [ ] One physical ESP32 node reads all three available sensors (firmware compiled; bench verification pending).
+- [ ] ESP32-to-ESP8266 LoRa communication and gateway-to-laptop USB serial transfer work (firmware compiled; live RF link verification pending).
+- [x] Backend receives, validates, and persists physical-format observations (`TelemetryService` + `packet_parser.py` + SQLite WAL verified in automated tests).
+- [x] Four default virtual bins (`BIN_02`–`BIN_05`) feed the same telemetry and routing engine.
+- [x] Source type is visible and virtual data never replaces physical data (`BIN_01` isolation enforced and tested).
+- [x] Eligibility and priority calculation function for both sources.
+- [x] Fixed-order, nearest-neighbor and ACO routes are implemented and compared.
+- [x] Dynamic changes trigger valid route updates.
+- [x] Dashboard displays live readings, offline conditions, route and comparison metrics.
+- [ ] Evaluation is recorded honestly, with a clear distinction between measured hardware results and simulated routing scenarios (synthetic ACO benchmarks recorded in `docs/ACO_EVALUATION_RESULTS.md`; live hardware logs pending).
+- [ ] README contains full setup, run, and live demonstration instructions (initial setup documented; final live demo runbook pending hardware verification).
 
 ## 24. Future Extensions
 

@@ -58,8 +58,9 @@ physical_node:
     max_valid_cm: 400.0
     timeout_us: 30000
     median_window_size: 5
-  mq2:
-    # Raw ADC only; never interpret as calibrated ppm or hazard certification
+  gas_sensor:
+    # Physical node uses MQ135; raw ADC only (never calibrated ppm or hazard alarm)
+    sensor_type: "MQ135"
     adc_bits: 12
     sample_count: 20
     sample_delay_ms: 5

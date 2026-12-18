@@ -1,7 +1,7 @@
 # ESP32 Smart Bin Transmitter (`BIN_01`)
 
 ## Overview
-Reads the HC-SR04 ultrasonic sensor, MQ2 analog gas sensor (raw 12-bit ADC), and DHT11 temperature/humidity sensor every `10,000 ms`, transmitting compact `json_v1` packets over LoRa Ra-02 (SX1278) at `433.92 MHz`. No Wi-Fi, MQTT, load cell, or simulated values are used.
+Reads the HC-SR04 ultrasonic sensor, MQ135 analog gas sensor (raw 12-bit ADC), and DHT11 temperature/humidity sensor every `10,000 ms`, transmitting compact `json_v1` packets over LoRa Ra-02 (SX1278) at `433.92 MHz`. No Wi-Fi, MQTT, load cell, or simulated values are used.
 
 ---
 
@@ -16,9 +16,9 @@ Reads the HC-SR04 ultrasonic sensor, MQ2 analog gas sensor (raw 12-bit ADC), and
 | **DHT11** | `VCC` | `3.3V` | 3.3V-safe module supply |
 | **DHT11** | `GND` | `GND` | Common ground |
 | **DHT11** | `DATA` | `GPIO 27` | Pull-up resistor (4.7kΩ–10kΩ to 3.3V if bare sensor) |
-| **MQ2** | `VCC` | `5V` (VIN) | Internal heater requires 5V supply |
-| **MQ2** | `GND` | `GND` | Common ground |
-| **MQ2** | `AO` | `GPIO 32` | ADC1 channel (safe alongside LoRa). Verify `AO <= 3.3V` under clean air / use divider if module outputs up to 5V |
+| **MQ135** | `VCC` | `5V` (VIN) | Internal heater requires 5V supply |
+| **MQ135** | `GND` | `GND` | Common ground |
+| **MQ135** | `AO` | `GPIO 32` | ADC1 channel (safe alongside LoRa). Verify `AO <= 3.3V` under clean air / use divider if module outputs up to 5V |
 | **LoRa Ra-02** | `3.3V` | `3.3V` | **3.3V ONLY — do NOT connect to 5V** |
 | **LoRa Ra-02** | `GND` | `GND` | Common ground |
 | **LoRa Ra-02** | `SCK` | `GPIO 18` | VSPI SCK |

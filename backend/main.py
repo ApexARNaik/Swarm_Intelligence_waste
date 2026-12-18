@@ -30,7 +30,7 @@ from backend.db.database import (
 )
 from backend.ingestion.serial_worker import SerialIngestionWorker
 from backend.optimization.service import NoRouteAvailableError, RoutingService
-from backend.services.telemetry import TelemetryService
+from backend.services.telemetry import BaselineCaptureError, TelemetryService
 from backend.simulation.simulator import ScenarioNotFoundError, VirtualBinSimulator
 
 logger = logging.getLogger(__name__)
@@ -153,6 +153,15 @@ def create_app(settings_override: Optional[Settings] = None) -> FastAPI:
         return JSONResponse(
             status_code=status.HTTP_404_NOT_FOUND,
             content={"error": "no_route_available", "detail": str(exc)},
+        )
+
+    @application.exception_handler(BaselineCaptureError)
+    async def handle_baseline_capture_error(
+        _request: Request, exc: BaselineCaptureError
+    ) -> JSONResponse:
+        return JSONResponse(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            content={"error": "baseline_capture_unavailable", "detail": str(exc)},
         )
 
     @application.exception_handler(SourceMismatchError)

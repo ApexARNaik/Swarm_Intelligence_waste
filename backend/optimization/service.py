@@ -16,7 +16,12 @@ from backend.config import BinsConfig, RoutingConfig, Settings
 from backend.db.database import Database, from_utc_iso, utc_now
 from backend.models.records import BinDetailResponse
 from backend.models.telemetry import BinStatus, RouteAlgorithm, RouteResult
-from backend.optimization.aco import ConvergencePoint, solve_aco
+from backend.optimization.aco import (
+    ACOTraceIteration,
+    ConvergencePoint,
+    OptimizationTrace,
+    solve_aco,
+)
 from backend.optimization.baseline import (
     solve_exact_enumeration,
     solve_fixed_order,
@@ -73,7 +78,9 @@ class RouteCurrentResponse(BaseModel):
     distance_basis: str
     created_at: datetime
     trigger_reason: str = "manual"
+    candidate_routes_evaluated: int = 0
     convergence_history: list[ConvergencePoint] = Field(default_factory=list)
+    aco_trace: Optional[OptimizationTrace] = None
     parameters: dict[str, Any] = Field(default_factory=dict)
     excluded_bins: list[ExcludedBinInfo] = Field(default_factory=list)
 
@@ -89,7 +96,10 @@ class RouteComparisonResponse(BaseModel):
     algorithms: list[RouteResult]
     exact_optimal: Optional[RouteResult] = None
     all_bin_reference: Optional[RouteResult] = None
+    candidate_routes_evaluated: int = 0
     aco_convergence_history: list[ConvergencePoint] = Field(default_factory=list)
+    aco_trace: Optional[OptimizationTrace] = None
+    aco_parameters: dict[str, Any] = Field(default_factory=dict)
 
 
 class RoutingService:
@@ -407,9 +417,11 @@ class RoutingService:
             aco_meta = {
                 "params": aco_out.parameters,
                 "trigger_reason": reason,
+                "candidate_routes_evaluated": aco_out.trace.candidate_routes_evaluated,
                 "convergence_history": [
                     pt.model_dump(mode="json") for pt in aco_out.convergence_history
                 ],
+                "aco_trace": aco_out.trace.model_dump(mode="json"),
                 "excluded_bins": [e.model_dump(mode="json") for e in excluded_bins],
                 "eligible_bin_ids": eligible_ids,
             }
@@ -459,7 +471,9 @@ class RoutingService:
                 distance_basis=aco_out.result.distance_basis,
                 created_at=now,
                 trigger_reason=reason,
+                candidate_routes_evaluated=aco_out.trace.candidate_routes_evaluated,
                 convergence_history=aco_out.convergence_history,
+                aco_trace=aco_out.trace,
                 parameters=aco_out.parameters,
                 excluded_bins=excluded_bins,
             )
@@ -481,6 +495,12 @@ class RoutingService:
             ConvergencePoint.model_validate(pt)
             for pt in param_meta.get("convergence_history", [])
         ]
+        trace_raw = param_meta.get("aco_trace")
+        aco_trace = (
+            OptimizationTrace.model_validate(trace_raw)
+            if trace_raw is not None
+            else None
+        )
         excluded = [
             ExcludedBinInfo.model_validate(item)
             for item in param_meta.get("excluded_bins", [])
@@ -504,7 +524,11 @@ class RoutingService:
             distance_basis=row["distance_basis"],
             created_at=from_utc_iso(row["created_at"]),  # type: ignore[arg-type]
             trigger_reason=param_meta.get("trigger_reason", "manual"),
+            candidate_routes_evaluated=int(
+                param_meta.get("candidate_routes_evaluated", 0)
+            ),
             convergence_history=convergence,
+            aco_trace=aco_trace,
             parameters=param_meta.get("params", {}),
             excluded_bins=excluded,
         )
@@ -558,5 +582,8 @@ class RoutingService:
             algorithms=fair_algorithms,
             exact_optimal=by_algo.get(RouteAlgorithm.EXACT_OPTIMAL.value),
             all_bin_reference=by_algo.get(RouteAlgorithm.ALL_BIN_FIXED.value),
+            candidate_routes_evaluated=current.candidate_routes_evaluated,
             aco_convergence_history=current.convergence_history,
+            aco_trace=current.aco_trace,
+            aco_parameters=current.parameters,
         )

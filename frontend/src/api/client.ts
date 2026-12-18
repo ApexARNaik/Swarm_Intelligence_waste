@@ -1,6 +1,8 @@
 import type {
   BinHistoryResponse,
   BinsListResponse,
+  GasBaselineRequest,
+  GasBaselineResponse,
   HealthResponse,
   RouteComparisonResponse,
   RouteCurrentResponse,
@@ -71,6 +73,23 @@ export const apiClient = {
   getBinHistory: (binId: string, limit = 25) =>
     requestJson<BinHistoryResponse>(
       `/api/bin-history/${encodeURIComponent(binId)}?limit=${limit}&offset=0`
+    ),
+  getGasBaseline: (binId: string) =>
+    requestJson<GasBaselineResponse>(
+      `/api/bins/${encodeURIComponent(binId)}/gas-baseline`
+    ),
+  setGasBaseline: (binId: string, payload?: GasBaselineRequest) =>
+    requestJson<GasBaselineResponse>(
+      `/api/bins/${encodeURIComponent(binId)}/gas-baseline`,
+      {
+        method: "POST",
+        body: payload ? JSON.stringify(payload) : undefined,
+      }
+    ),
+  clearGasBaseline: (binId: string) =>
+    requestJson<GasBaselineResponse>(
+      `/api/bins/${encodeURIComponent(binId)}/gas-baseline`,
+      { method: "DELETE" }
     ),
   getCurrentRoute: async (): Promise<RouteCurrentResponse | null> => {
     try {

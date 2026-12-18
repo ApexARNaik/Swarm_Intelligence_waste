@@ -27,6 +27,8 @@ class BinReadingRecord(BaseModel):
     received_at: datetime
     distance_cm: Optional[float] = None
     fill_percent: Optional[float] = None
+    gas_sensor_type: str = "MQ135"
+    gas_raw: Optional[int] = None
     mq2_raw: Optional[int] = None
     temperature_c: Optional[float] = None
     humidity_percent: Optional[float] = None
@@ -143,6 +145,36 @@ class SimulatorHealth(BaseModel):
 
     enabled: bool
     status: str
+
+
+class GasBaselineRequest(BaseModel):
+    """Request payload for POST /api/bins/{bin_id}/gas-baseline."""
+
+    model_config = ConfigDict(allow_inf_nan=False)
+
+    sample_window: int = Field(default=10, ge=1, le=100)
+    manual_baseline_raw: Optional[float] = Field(default=None, gt=0.0)
+    elevated_relative_ratio: Optional[float] = Field(default=None, gt=1.0, le=10.0)
+    notes: Optional[str] = Field(default=None, max_length=300)
+
+
+class GasBaselineResponse(BaseModel):
+    """Persisted gas baseline state returned by /api/bins/{bin_id}/gas-baseline."""
+
+    model_config = ConfigDict(allow_inf_nan=False)
+
+    bin_id: str
+    sensor_type: str
+    configured: bool
+    baseline_raw: Optional[float] = None
+    sample_count: int = 0
+    elevated_relative_ratio: float = 1.5
+    established_at: Optional[datetime] = None
+    current_gas_raw: Optional[int] = None
+    deviation_percent: Optional[float] = None
+    gas_indicator: GasIndicator = GasIndicator.UNKNOWN
+    gas_status_label: str = "Baseline not set"
+    notes: Optional[str] = None
 
 
 class HealthResponse(BaseModel):

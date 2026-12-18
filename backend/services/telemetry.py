@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+import statistics
 from datetime import datetime
 from typing import Any, Callable, Optional
 
@@ -22,6 +23,8 @@ from backend.models.records import (
     BinReadingRecord,
     BinsListResponse,
     DatabaseHealth,
+    GasBaselineRequest,
+    GasBaselineResponse,
     HealthResponse,
     SerialGatewayHealth,
     SimulatorHealth,
@@ -37,6 +40,10 @@ from backend.models.telemetry import (
 from backend.services.priority import evaluate_bin_priority
 
 logger = logging.getLogger(__name__)
+
+
+class BaselineCaptureError(Exception):
+    """Raised when a gas baseline cannot be captured due to insufficient readings."""
 
 
 class TelemetryService:
@@ -81,14 +88,52 @@ class TelemetryService:
         max_valid = float(us_cfg.get("max_valid_cm", 400.0))
         return d_empty, d_full, min_valid, max_valid
 
+    def _gas_config(self, bin_id: str, source: BinSource) -> tuple[str, Optional[float], float]:
+        """Resolve (sensor_type, baseline_raw, elevated_ratio) from DB or config."""
+        phys_cfg = self.hardware_config.get("physical_node", {})
+        gas_cfg = phys_cfg.get("gas_sensor") or {}
+        legacy_cfg = phys_cfg.get("mq2") or {}
+
+        default_type = str(gas_cfg.get("sensor_type") or "MQ135")
+        sensor_type = default_type if source == BinSource.PHYSICAL else "SIMULATED_GAS"
+        default_ratio = float(
+            gas_cfg.get(
+                "elevated_relative_ratio",
+                legacy_cfg.get("elevated_relative_ratio", 1.5),
+            )
+        )
+
+        db_row = self.db.get_gas_baseline(bin_id)
+        if db_row is not None:
+            return (
+                str(db_row["sensor_type"]),
+                float(db_row["baseline_raw"]),
+                float(db_row["elevated_relative_ratio"]),
+            )
+
+        cfg_baseline = (
+            gas_cfg.get("baseline_raw")
+            if gas_cfg.get("baseline_raw") is not None
+            else legacy_cfg.get("baseline_raw")
+        )
+        baseline_val = (
+            float(cfg_baseline)
+            if source == BinSource.PHYSICAL and cfg_baseline is not None
+            else None
+        )
+        return sensor_type, baseline_val, default_ratio
+
     def _normalize_observation(
         self, payload: TelemetryIngest, bin_row: sqlite3.Row
     ) -> NormalizedObservation:
         """Normalize raw sensor payload while preserving missing readings as None."""
         d_empty, d_full, min_valid_cm, max_valid_cm = self._ultrasonic_bounds(bin_row)
         phys_cfg = self.hardware_config.get("physical_node", {})
-        mq2_cfg = phys_cfg.get("mq2", {})
         dht_cfg = phys_cfg.get("dht11", {})
+        sensor_type, baseline_raw, elevated_ratio = self._gas_config(
+            payload.bin_id, payload.source
+        )
+        resolved_sensor_type = payload.gas_sensor_type or sensor_type
 
         # 1. Ultrasonic distance & fill percentage
         distance_cm = payload.distance_cm
@@ -113,21 +158,19 @@ class TelemetryService:
             fill_percent = round(max(0.0, min(raw_fill, 100.0)), 2)
             fill_valid = True
 
-        # 2. MQ2 raw ADC and relative gas indicator
-        mq2_raw = payload.mq2_raw
-        mq2_valid = mq2_raw is not None
-        baseline_raw = mq2_cfg.get("baseline_raw")
-        elevated_ratio = float(mq2_cfg.get("elevated_relative_ratio", 1.5))
+        # 2. Gas sensor raw ADC (MQ135 physical / simulated) and relative indicator
+        gas_raw = payload.gas_raw if payload.gas_raw is not None else payload.mq2_raw
+        mq2_valid = gas_raw is not None
 
         if not mq2_valid:
             gas_indicator = GasIndicator.UNKNOWN
         elif payload.gas_indicator is not None:
             gas_indicator = payload.gas_indicator
-        elif baseline_raw is not None and float(baseline_raw) > 0:
-            threshold = float(baseline_raw) * elevated_ratio
+        elif baseline_raw is not None and baseline_raw > 0:
+            threshold = baseline_raw * elevated_ratio
             gas_indicator = (
                 GasIndicator.ELEVATED
-                if mq2_raw >= threshold  # type: ignore[operator]
+                if gas_raw >= threshold  # type: ignore[operator]
                 else GasIndicator.NORMAL
             )
         else:
@@ -184,7 +227,7 @@ class TelemetryService:
             if not validity.fill:
                 fill_percent = None
             if not validity.mq2:
-                mq2_raw = None
+                gas_raw = None
                 gas_indicator = GasIndicator.UNKNOWN
             if not validity.temperature:
                 temperature_c = None
@@ -200,7 +243,9 @@ class TelemetryService:
             received_at=payload.received_at,
             distance_cm=distance_cm,
             fill_percent=fill_percent,
-            mq2_raw=mq2_raw,
+            gas_sensor_type=resolved_sensor_type,
+            gas_raw=gas_raw,
+            mq2_raw=gas_raw,
             gas_indicator=gas_indicator,
             temperature_c=temperature_c,
             humidity_percent=humidity_percent,
@@ -305,6 +350,20 @@ class TelemetryService:
         )
 
         is_physical = source == BinSource.PHYSICAL
+        sensor_type, baseline_raw, _ratio = self._gas_config(row["bin_id"], source)
+        raw_gas = row["current_mq2_raw"]
+        baseline_configured = baseline_raw is not None and baseline_raw > 0
+        deviation_pct: Optional[float] = None
+        if raw_gas is not None and baseline_configured and baseline_raw is not None:
+            deviation_pct = round(100.0 * (float(raw_gas) - baseline_raw) / baseline_raw, 1)
+
+        if raw_gas is None:
+            gas_status_label = "No reading"
+        elif gas_indicator == GasIndicator.UNKNOWN and not baseline_configured:
+            gas_status_label = "Baseline not set"
+        else:
+            gas_status_label = gas_indicator.value
+
         return BinDetailResponse(
             bin_id=row["bin_id"],
             label=row["label"],
@@ -315,8 +374,14 @@ class TelemetryService:
             current_fill_percent=row["current_fill_percent"],
             current_temperature_c=row["current_temperature_c"],
             current_humidity_percent=row["current_humidity_percent"],
-            current_mq2_raw=row["current_mq2_raw"],
+            gas_sensor_type=sensor_type,
+            gas_raw=raw_gas,
+            current_mq2_raw=raw_gas,
             gas_indicator=gas_indicator,
+            gas_baseline_raw=baseline_raw,
+            gas_deviation_percent=deviation_pct,
+            gas_baseline_configured=baseline_configured,
+            gas_status_label=gas_status_label,
             status=evaluation.status,
             priority=evaluation.priority,
             eligible=evaluation.eligible,
@@ -363,6 +428,7 @@ class TelemetryService:
         rows, total = self.db.get_bin_history(bin_id, limit=limit, offset=offset)
         source = BinSource(bin_row["source"])
         is_physical = source == BinSource.PHYSICAL
+        sensor_type, _baseline, _ratio = self._gas_config(bin_id, source)
         readings = [
             BinReadingRecord(
                 reading_id=int(r["reading_id"]),
@@ -371,6 +437,8 @@ class TelemetryService:
                 received_at=from_utc_iso(r["received_at"]),  # type: ignore[arg-type]
                 distance_cm=r["distance_cm"],
                 fill_percent=r["fill_percent"],
+                gas_sensor_type=sensor_type,
+                gas_raw=r["mq2_raw"],
                 mq2_raw=r["mq2_raw"],
                 temperature_c=r["temperature_c"],
                 humidity_percent=r["humidity_percent"],
@@ -447,3 +515,135 @@ class TelemetryService:
                 status=sim_status,
             ),
         )
+
+    def _reclassify_bin_from_baseline(self, bin_id: str) -> None:
+        """Re-evaluate current stored gas classification when baseline changes."""
+        row = self.db.get_bin_row(bin_id)
+        source = BinSource(row["source"])
+        validity = parse_validity_json(row["validity_json"])
+        raw_gas = row["current_mq2_raw"]
+        _sensor_type, baseline_raw, ratio = self._gas_config(bin_id, source)
+
+        if raw_gas is None or not validity.mq2:
+            new_indicator = GasIndicator.UNKNOWN
+        elif baseline_raw is not None and baseline_raw > 0:
+            new_indicator = (
+                GasIndicator.ELEVATED
+                if float(raw_gas) >= baseline_raw * ratio
+                else GasIndicator.NORMAL
+            )
+        else:
+            new_indicator = GasIndicator.UNKNOWN
+
+        eval_now = utc_now()
+        last_seen = from_utc_iso(row["last_seen"])
+        last_service_at = from_utc_iso(row["last_service_at"])
+        is_online = bool(row["is_online"]) if "is_online" in row.keys() else True
+        is_stale = (
+            last_seen is not None
+            and source == BinSource.PHYSICAL
+            and (eval_now - last_seen).total_seconds()
+            > float(self.settings.physical_stale_timeout_sec)
+        )
+
+        evaluation = evaluate_bin_priority(
+            fill_percent=row["current_fill_percent"],
+            fill_valid=validity.fill,
+            gas_indicator=new_indicator,
+            mq2_valid=validity.mq2,
+            last_seen=last_seen,
+            last_service_at=last_service_at,
+            now=eval_now,
+            is_stale=is_stale,
+            is_online=is_online,
+            offline_reason=row["exclusion_reason"] if not is_online else None,
+            thresholds=self.bins_config.status_thresholds,
+            priority_config=self.bins_config.eligibility_and_priority,
+        )
+        self.db.update_bin_gas_classification(
+            bin_id=bin_id,
+            gas_indicator=new_indicator,
+            status=evaluation.status,
+            priority=evaluation.priority,
+            eligible=evaluation.eligible,
+            exclusion_reason=evaluation.exclusion_reason,
+            operator_review_required=evaluation.operator_review_required,
+        )
+        self.notify_change(f"gas_baseline:{bin_id}", force=False)
+
+    def get_gas_baseline(self, bin_id: str) -> GasBaselineResponse:
+        """Return persisted gas baseline configuration and current deviation."""
+        detail = self.get_bin(bin_id)
+        db_row = self.db.get_gas_baseline(bin_id)
+        _sensor_type, baseline_raw, ratio = self._gas_config(bin_id, detail.source)
+        return GasBaselineResponse(
+            bin_id=bin_id,
+            sensor_type=detail.gas_sensor_type,
+            configured=detail.gas_baseline_configured,
+            baseline_raw=baseline_raw,
+            sample_count=int(db_row["sample_count"]) if db_row is not None else 0,
+            elevated_relative_ratio=ratio,
+            established_at=from_utc_iso(db_row["established_at"])
+            if db_row is not None
+            else None,
+            current_gas_raw=detail.gas_raw,
+            deviation_percent=detail.gas_deviation_percent,
+            gas_indicator=detail.gas_indicator,
+            gas_status_label=detail.gas_status_label,
+            notes=db_row["notes"] if db_row is not None else None,
+        )
+
+    def set_gas_baseline(
+        self, bin_id: str, request: Optional[GasBaselineRequest] = None
+    ) -> GasBaselineResponse:
+        """Capture and persist a normal gas baseline from recent readings or explicit value."""
+        row = self.db.get_bin_row(bin_id)
+        source = BinSource(row["source"])
+        sensor_type, _existing_baseline, default_ratio = self._gas_config(bin_id, source)
+        req = request or GasBaselineRequest()
+        ratio = (
+            req.elevated_relative_ratio
+            if req.elevated_relative_ratio is not None
+            else default_ratio
+        )
+
+        if req.manual_baseline_raw is not None:
+            baseline_val = round(float(req.manual_baseline_raw), 2)
+            sample_count = 1
+        else:
+            samples = self.db.get_recent_valid_gas_readings(
+                bin_id, limit=req.sample_window
+            )
+            if not samples:
+                raise BaselineCaptureError(
+                    f"No valid {sensor_type} readings available for {bin_id} yet. "
+                    "Receive at least one physical packet before setting the normal baseline."
+                )
+            baseline_val = round(float(statistics.median(samples)), 2)
+            sample_count = len(samples)
+
+        self.db.upsert_gas_baseline(
+            bin_id=bin_id,
+            sensor_type=sensor_type,
+            baseline_raw=baseline_val,
+            sample_count=sample_count,
+            elevated_relative_ratio=ratio,
+            notes=req.notes or "Captured under normal environmental conditions",
+        )
+        self._reclassify_bin_from_baseline(bin_id)
+        logger.info(
+            "Gas baseline set for %s (%s): baseline_raw=%.2f, samples=%d, ratio=%.2f",
+            bin_id,
+            sensor_type,
+            baseline_val,
+            sample_count,
+            ratio,
+        )
+        return self.get_gas_baseline(bin_id)
+
+    def clear_gas_baseline(self, bin_id: str) -> GasBaselineResponse:
+        """Clear persisted gas baseline and reclassify current reading."""
+        self.db.get_bin_row(bin_id)
+        self.db.delete_gas_baseline(bin_id)
+        self._reclassify_bin_from_baseline(bin_id)
+        return self.get_gas_baseline(bin_id)

@@ -1,9 +1,9 @@
 /*
  * ESP32 Smart Bin Transmitter Firmware (BIN_01)
  *
- * Sensors : HC-SR04 Ultrasonic (GPIO 25/26), DHT11 (GPIO 27), MQ2 AO (GPIO 32)
+ * Sensors : HC-SR04 Ultrasonic (GPIO 25/26), DHT11 (GPIO 27), MQ135 AO (GPIO 32)
  * Radio   : LoRa Ra-02 SX1278 @ 433.92 MHz (SPI: 18/19/23, NSS: 21, RST: 14, DIO0: 22)
- * Scope   : No Wi-Fi, no MQTT, no simulated values, raw ADC MQ2 only.
+ * Scope   : No Wi-Fi, no MQTT, no simulated values, raw ADC MQ135 only.
  */
 
 #include <Arduino.h>
@@ -114,7 +114,7 @@ static void transmitTelemetryCycle() {
     Serial.print(F("INVALID(null)"));
   }
 
-  Serial.print(F(", mq2_raw="));
+  Serial.print(F(", mq135_raw="));
   if (snap.mq2Valid) {
     Serial.print(snap.mq2Raw);
   } else {
@@ -174,7 +174,7 @@ void setup() {
   digitalWrite(PIN_US_TRIG, LOW);
   pinMode(PIN_US_ECHO, INPUT);
 
-  analogReadResolution(MQ2_ADC_BITS);
+  analogReadResolution(GAS_ADC_BITS);
   dht.begin();
 
   generateBootId(bootId, sizeof(bootId));

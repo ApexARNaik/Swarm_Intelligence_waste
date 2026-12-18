@@ -2,8 +2,8 @@
 
 No external TSP/VRP solver library is used. Implements directed pheromone
 matrices, priority-weighted heuristic desirability, probabilistic roulette-wheel
-transition, evaporation, reinforcement, bounded pheromones, and convergence
-tracking across iterations.
+transition, evaporation, reinforcement, bounded pheromones, convergence
+tracking, and a bounded optimization trace of real ant tours & pheromones.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from typing import Any, Mapping, Optional
 
 import numpy as np
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from backend.config import ACOParametersConfig, ObjectiveWeightsConfig
 from backend.models.telemetry import RouteAlgorithm, RouteResult
@@ -38,6 +38,34 @@ class ConvergencePoint(BaseModel):
     best_urgency_delay: float
 
 
+class ACOTraceIteration(BaseModel):
+    """Bounded snapshot of one real ACO iteration for visualization replay."""
+
+    model_config = ConfigDict(allow_inf_nan=False)
+
+    iteration: int
+    iteration_best_route: list[str]
+    iteration_best_cost: float
+    global_best_route: list[str]
+    global_best_cost: float
+    global_best_distance_km: float
+    global_best_urgency_delay: float
+    sampled_ant_tours: list[list[str]] = Field(default_factory=list)
+    pheromone_matrix: list[list[float]] = Field(default_factory=list)
+    min_pheromone: float
+    max_pheromone: float
+
+
+class OptimizationTrace(BaseModel):
+    """Bounded trace of real candidate tours and pheromone matrices across iterations."""
+
+    model_config = ConfigDict(allow_inf_nan=False)
+
+    node_ids: list[str] = Field(default_factory=list)
+    candidate_routes_evaluated: int = 0
+    sampled_iterations: list[ACOTraceIteration] = Field(default_factory=list)
+
+
 @dataclass(frozen=True)
 class ACORunOutput:
     """Complete output from an ACO optimization run."""
@@ -45,6 +73,41 @@ class ACORunOutput:
     result: RouteResult
     convergence_history: list[ConvergencePoint]
     parameters: dict[str, Any]
+    trace: OptimizationTrace
+
+
+def _select_trace_iterations(total_iterations: int, max_samples: int = 20) -> set[int]:
+    """Select bounded iteration indices including early exploration and final step."""
+    if total_iterations <= max_samples:
+        return set(range(1, total_iterations + 1))
+
+    selected: set[int] = {1, 2, 3, 4, total_iterations}
+    remaining = max_samples - len(selected)
+    for k in range(1, remaining + 1):
+        idx = round(4 + k * (total_iterations - 4) / (remaining + 1))
+        if 1 <= idx <= total_iterations:
+            selected.add(idx)
+    return selected
+
+
+def _sample_ant_tours(
+    ant_solutions: list[tuple[list[int], RouteEvaluation]], limit: int = 6
+) -> list[list[str]]:
+    """Select up to `limit` real candidate tours, prioritizing distinct routes first."""
+    sampled: list[list[str]] = []
+    seen: set[tuple[str, ...]] = set()
+    for _indices, eval_res in ant_solutions:
+        key = tuple(eval_res.route)
+        if key not in seen:
+            seen.add(key)
+            sampled.append(list(eval_res.route))
+            if len(sampled) >= limit:
+                return sampled
+    for _indices, eval_res in ant_solutions:
+        if len(sampled) >= limit:
+            break
+        sampled.append(list(eval_res.route))
+    return sampled
 
 
 def solve_aco(
@@ -118,6 +181,11 @@ def solve_aco(
             ),
             convergence_history=[],
             parameters=params,
+            trace=OptimizationTrace(
+                node_ids=[graph.depot_id],
+                candidate_routes_evaluated=0,
+                sampled_iterations=[],
+            ),
         )
 
     if len(ordered_bins) == 1:
@@ -132,6 +200,11 @@ def solve_aco(
             vehicle_speed_kmh=vehicle_speed_kmh,
         )
         elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 4)
+        sub_nodes = [graph.depot_id, ordered_bins[0]]
+        single_tau = [
+            [0.0, round(aco_config.initial_pheromone, 4)],
+            [round(aco_config.initial_pheromone, 4), 0.0],
+        ]
         return ACORunOutput(
             result=RouteResult(
                 algorithm=RouteAlgorithm.ACO,
@@ -156,6 +229,25 @@ def solve_aco(
                 )
             ],
             parameters=params,
+            trace=OptimizationTrace(
+                node_ids=sub_nodes,
+                candidate_routes_evaluated=1,
+                sampled_iterations=[
+                    ACOTraceIteration(
+                        iteration=1,
+                        iteration_best_route=eval_res.route,
+                        iteration_best_cost=eval_res.objective_cost,
+                        global_best_route=eval_res.route,
+                        global_best_cost=eval_res.objective_cost,
+                        global_best_distance_km=eval_res.distance_km,
+                        global_best_urgency_delay=eval_res.urgency_delay_score,
+                        sampled_ant_tours=[eval_res.route],
+                        pheromone_matrix=single_tau,
+                        min_pheromone=round(aco_config.initial_pheromone, 4),
+                        max_pheromone=round(aco_config.initial_pheromone, 4),
+                    )
+                ],
+            ),
         )
 
     rng = random.Random(effective_seed)
@@ -164,7 +256,6 @@ def solve_aco(
     # Index 0 is depot; indices 1..N are eligible bins
     sub_nodes = [graph.depot_id, *ordered_bins]
     n_nodes = len(sub_nodes)
-    node_to_idx = {node_id: idx for idx, node_id in enumerate(sub_nodes)}
 
     # 1. Pheromone matrix initialization (directed so priority order is learnable)
     tau = np.full((n_nodes, n_nodes), aco_config.initial_pheromone, dtype=float)
@@ -182,6 +273,8 @@ def solve_aco(
 
     global_best: Optional[RouteEvaluation] = None
     convergence_history: list[ConvergencePoint] = []
+    trace_iterations = _select_trace_iterations(num_iterations, max_samples=20)
+    sampled_trace: list[ACOTraceIteration] = []
 
     for iteration in range(1, num_iterations + 1):
         ant_solutions: list[tuple[list[int], RouteEvaluation]] = []
@@ -267,6 +360,29 @@ def solve_aco(
             )
         )
 
+        if iteration in trace_iterations:
+            off_diag = tau[~np.eye(n_nodes, dtype=bool)]
+            tau_min_obs = round(float(np.min(off_diag)), 4) if off_diag.size else 0.0
+            tau_max_obs = round(float(np.max(off_diag)), 4) if off_diag.size else 0.0
+            sampled_trace.append(
+                ACOTraceIteration(
+                    iteration=iteration,
+                    iteration_best_route=iter_best.route,
+                    iteration_best_cost=iter_best.objective_cost,
+                    global_best_route=global_best.route,
+                    global_best_cost=global_best.objective_cost,
+                    global_best_distance_km=global_best.distance_km,
+                    global_best_urgency_delay=global_best.urgency_delay_score,
+                    sampled_ant_tours=_sample_ant_tours(ant_solutions, limit=6),
+                    pheromone_matrix=[
+                        [round(float(val), 4) for val in row]
+                        for row in tau.tolist()
+                    ],
+                    min_pheromone=tau_min_obs,
+                    max_pheromone=tau_max_obs,
+                )
+            )
+
     assert global_best is not None
     elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 4)
 
@@ -283,8 +399,14 @@ def solve_aco(
         computation_ms=elapsed_ms,
         distance_basis=distance_basis,
     )
+    trace = OptimizationTrace(
+        node_ids=sub_nodes,
+        candidate_routes_evaluated=num_ants * num_iterations,
+        sampled_iterations=sampled_trace,
+    )
     return ACORunOutput(
         result=result,
         convergence_history=convergence_history,
         parameters=params,
+        trace=trace,
     )
