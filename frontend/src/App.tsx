@@ -143,6 +143,7 @@ export function App() {
             />
             <RoutePanel
               route={dash.currentRoute}
+              comparison={dash.comparison}
               busy={dash.actionBusy}
               onRecalculate={() => void dash.optimizeRoute()}
             />

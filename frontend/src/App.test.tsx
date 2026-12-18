@@ -62,6 +62,7 @@ const mockBins = {
       gas_status_label: "Baseline not set",
       status: "MEDIUM",
       priority: 0.4,
+      sensor_attraction: 0.4,
       eligible: false,
       exclusion_reason: "Fill 50.0% below threshold (60%)",
       operator_review_required: false,
@@ -96,6 +97,7 @@ const mockBins = {
       gas_status_label: "NORMAL",
       status: "CRITICAL",
       priority: 0.688,
+      sensor_attraction: 0.688,
       eligible: true,
       exclusion_reason: null,
       operator_review_required: false,
@@ -130,6 +132,7 @@ const mockBins = {
       gas_status_label: "ELEVATED",
       status: "HIGH",
       priority: 0.726,
+      sensor_attraction: 0.726,
       eligible: true,
       exclusion_reason: null,
       operator_review_required: true,
@@ -163,7 +166,14 @@ const mockBaseline = {
 };
 
 const mockTrace = {
+  algorithm: "SD_ACO",
   node_ids: ["DEPOT", "BIN_02", "BIN_03"],
+  sensor_attractions: { DEPOT: 0.0, BIN_02: 0.688, BIN_03: 0.726 },
+  initial_pheromone_matrix: [
+    [0, 0.788, 0.826],
+    [0.1, 0, 0.826],
+    [0.1, 0.788, 0],
+  ],
   candidate_routes_evaluated: 1000,
   sampled_iterations: [
     {
@@ -208,7 +218,7 @@ const mockTrace = {
 
 const mockRoute = {
   route_id: 1,
-  algorithm: "ACO",
+  algorithm: "SD_ACO",
   snapshot_id: "snapshot-abc123",
   route: ["DEPOT", "BIN_03", "BIN_02", "DEPOT"],
   eligible_bins: 2,
@@ -223,12 +233,13 @@ const mockRoute = {
   created_at: "2026-12-18T09:00:01Z",
   trigger_reason: "operator_request",
   candidate_routes_evaluated: 1000,
+  sensor_attractions: { BIN_01: 0.4, BIN_02: 0.688, BIN_03: 0.726 },
   convergence_history: [
     { iteration: 1, iteration_best_cost: 0.88, best_cost: 0.88, best_distance_km: 8.6, best_urgency_delay: 0.5 },
     { iteration: 50, iteration_best_cost: 0.81, best_cost: 0.81, best_distance_km: 8.33, best_urgency_delay: 0.39 },
   ],
   aco_trace: mockTrace,
-  parameters: { ants: 20, iterations: 50, seed: 42 },
+  parameters: { ants: 20, iterations: 50, seed: 42, tau_base: 0.1, lambda_sensor: 1.0, gamma: 1.0 },
   excluded_bins: [
     { bin_id: "BIN_01", status: "MEDIUM", reason: "Fill 50.0% below threshold (60%)" },
   ],
@@ -277,6 +288,20 @@ const mockComparison = {
       visited_bins: 2,
       distance_km: 8.33,
       estimated_time_min: 27.8,
+      urgency_delay_score: 0.41,
+      objective_cost: 0.816,
+      computation_ms: 13.8,
+      distance_basis: "SIMULATED_GRAPH",
+      created_at: "2026-12-18T09:00:01Z",
+    },
+    {
+      algorithm: "SD_ACO",
+      snapshot_id: "snapshot-abc123",
+      route: ["DEPOT", "BIN_03", "BIN_02", "DEPOT"],
+      eligible_bins: 2,
+      visited_bins: 2,
+      distance_km: 8.33,
+      estimated_time_min: 27.8,
       urgency_delay_score: 0.39,
       objective_cost: 0.81,
       computation_ms: 14.2,
@@ -285,11 +310,27 @@ const mockComparison = {
     },
   ],
   exact_optimal: null,
-  all_bin_reference: null,
+  all_bin_reference: {
+    algorithm: "ALL_BIN_FIXED",
+    snapshot_id: "snapshot-abc123",
+    route: ["DEPOT", "BIN_01", "BIN_02", "BIN_03", "DEPOT"],
+    eligible_bins: 3,
+    visited_bins: 3,
+    distance_km: 10.5,
+    estimated_time_min: 35.0,
+    urgency_delay_score: 0.48,
+    objective_cost: 0.92,
+    computation_ms: 0.05,
+    distance_basis: "SIMULATED_GRAPH",
+    created_at: "2026-12-18T09:00:01Z",
+  },
   candidate_routes_evaluated: 1000,
+  sensor_attractions: { BIN_01: 0.4, BIN_02: 0.688, BIN_03: 0.726 },
   aco_convergence_history: mockRoute.convergence_history,
+  sd_aco_convergence_history: mockRoute.convergence_history,
   aco_trace: mockTrace,
   aco_parameters: { ants: 20, iterations: 50, seed: 42 },
+  sd_aco_parameters: { ants: 20, iterations: 50, seed: 42, tau_base: 0.1, lambda_sensor: 1.0, gamma: 1.0 },
 };
 
 const mockSimulation = {
@@ -394,7 +435,17 @@ describe("Swarm Smart Waste Redesigned Dashboard", () => {
       screen.getByRole("img", { name: "Campus waste collection map" })
     ).toBeInTheDocument();
     expect(screen.getByText("8.33 km")).toBeInTheDocument();
+    expect(screen.getByText(/Conventional All-Bin Route/i)).toBeInTheDocument();
     expect(screen.getByText("MQ135: Baseline not set")).toBeInTheDocument();
+
+    // Switch map visualization modes (Mode A -> Mode B -> Mode C)
+    fireEvent.click(screen.getByRole("button", { name: /^Sensor Pheromone$/i }));
+    expect(screen.getByText("S=0.73")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /^Swarm Optimization$/i }));
+    expect(screen.getByRole("button", { name: /^Replay$/i })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /^Final Route$/i }));
 
     // Expanding BIN_01 card reveals MQ135 RAW & Set Normal Baseline button
     const detailButtons = screen.getAllByRole("button", { name: /Details/i });
@@ -417,16 +468,17 @@ describe("Swarm Smart Waste Redesigned Dashboard", () => {
     expect(screen.getByText("1,000")).toBeInTheDocument();
     expect(
       screen.getByRole("img", {
-        name: "ACO pheromone and ant exploration visualization",
+        name: "SD-ACO pheromone and ant exploration visualization",
       })
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^Play$/i })).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: /Replay Optimization/i })
     ).toBeInTheDocument();
-    expect(screen.getByText(/ACO Objective vs Fixed Order/i)).toBeInTheDocument();
+    expect(screen.getByText(/SD-ACO vs Eligible Fixed/i)).toBeInTheDocument();
+    expect(screen.getByText(/SD-ACO vs Original ACO Convergence/i)).toBeInTheDocument();
     expect(
-      screen.getByRole("img", { name: "ACO convergence chart" })
+      screen.getByRole("img", { name: "SD-ACO vs Original ACO convergence chart" })
     ).toBeInTheDocument();
   });
 

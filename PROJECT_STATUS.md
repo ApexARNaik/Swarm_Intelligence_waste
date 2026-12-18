@@ -2,49 +2,59 @@
 
 **Last Updated**: 2026-12-18  
 **Single Source of Truth**: [`Swarm_Intelligence_Smart_Waste_Collection_PRD_v1.1.md`](Swarm_Intelligence_Smart_Waste_Collection_PRD_v1.1.md)  
-**Current Phase**: Redesign & Enhancement Complete — Ready for Operator Review & Physical Bench Test
+**Current Phase**: Sensor-Driven Pheromone ACO (`SD_ACO`) & 3-Mode Swarm Dashboard Complete — Verified & Pushed
 
 ---
 
 ## Progress Summary
 
-### Latest Improvements Completed
-- [x] **MQ135 Sensor Correction & Persistent Baseline (`BIN_01`)**:
-  - Updated sensor identification from MQ2 to **MQ135** across firmware (`firmware/esp32_bin/`), `configs/hardware.yaml`, documentation, and UI (`MQ135 RAW`), while keeping backward compatibility with legacy `"mq2"` wire keys and SQLite columns (no mandatory firmware reflash needed).
-  - Added generic `gas_sensor_type`, `gas_raw`, `gas_baseline_raw`, `gas_deviation_percent`, `gas_baseline_configured`, and `gas_status_label` (`"Baseline not set"` until configured) fields.
-  - Added SQLite `gas_baselines` persistence and `GET` / `POST` / `DELETE /api/bins/{bin_id}/gas-baseline` endpoints plus a **"Set Normal Baseline"** control for `BIN_01` that persists across backend restarts and classifies relative readings as `NORMAL` or `ELEVATED` (never ppm).
-- [x] **Simplified 3-Section Dashboard (`Overview`, `Swarm Intelligence`, `Controls & Diagnostics`)**:
-  - **Overview**: 3 summary KPI cards (Total bins, Bins requiring collection, Critical bins), stylized campus SVG collection map, Recommended Collection Sequence panel, and compact expandable Bin Monitoring cards.
-  - **Controls & Diagnostics**: Consolidated virtual-bin simulation controls, MQ135 baseline calibration, and ESP8266 gateway / `BIN_01` hardware diagnostics.
-- [x] **Stylized Campus SVG Map (`CampusMap.tsx`)**:
-  - Replaced the Cartesian grid with stylized campus grounds, green spaces, buildings, illustrative walkways, recognizable depot/bin icons, `PHY`/`SIM` differentiation, status colors, directional route arrows, numbered stops, hover/click inspection card, and zoom/reset controls while keeping route geometry consistent with the synthetic routing graph.
-- [x] **Swarm Intelligence Process Visualization & Improved Comparison (`SwarmIntelligenceView.tsx`, `aco.py`)**:
-  - Extended `solve_aco` to return a bounded `OptimizationTrace` (`node_ids`, `candidate_routes_evaluated`, and up to `20` sampled iterations containing real `sampled_ant_tours` and `pheromone_matrix` values).
-  - Built an interactive ACO replay canvas showing animated ant particles moving along real candidate tours, edge thickness/opacity driven by actual pheromone strength $\tau(i,j)$, emergent global-best route, and Play/Pause, Replay, Iteration Slider, and Speed (`0.5×`–`4×`) controls.
-  - Added bar-chart comparison (Distance, Urgency Delay, Objective Cost) highlighting best measured results, identical-snapshot % improvement calculations, and the ACO convergence chart.
+### Latest Upgrade — Sensor-Driven Pheromone ACO (`SD_ACO`) & 3-Mode Dashboard
+- [x] **Sensor-Driven Pheromone Generation (`priority.py`, `telemetry.py`, `database.py`)**:
+  - Added configurable $\gamma$ (`configs/routing.yaml` `sd_aco.gamma = 1.0`) and computed `sensor_attraction` ($S_j = \text{Priority}_j^\gamma$) alongside `Priority = 0.80F + 0.15G + 0.05A`, persisted in SQLite (`bins.sensor_attraction`) and exposed on `/api/bins`, `/api/route/current`, and `/api/route/comparison`.
+  - Offline/stale bins clear `priority = 0.0` and `sensor_attraction = 0.0` cleanly and never enter automatic tours.
+- [x] **SD-ACO Algorithm & Original ACO Preservation (`aco.py`, `optimization/service.py`)**:
+  - Implemented `solve_sd_aco` (project-specific variant) with destination-dependent pheromone initialization ($\tau_{\text{initial}}(i, j) = \tau_{\text{base}} + \lambda \cdot S_j$, return-to-depot $= \tau_{\text{base}}$) and pure inverse-distance heuristic ($\eta(i, j) = 1 / (d_{ij} + \epsilon)$) to prevent urgency double-counting.
+  - Preserved original `solve_aco`, running all 5 algorithms on identical eligible-bin snapshots: Conventional All-Bin Fixed (`ALL_BIN_FIXED` separate reference), Eligible Fixed Order (`FIXED_ORDER`), Nearest Neighbor (`NEAREST_NEIGHBOR`), Original ACO (`ACO`), and Sensor-Driven ACO (`SD_ACO` as primary active route) plus Exact Permutation Enumeration (`EXACT_OPTIMAL`).
+  - Extended `OptimizationTrace` with `algorithm`, `sensor_attractions`, and `initial_pheromone_matrix` (Step 0).
+- [x] **3-Mode Campus Map & Swarm Intelligence Dashboard (`CampusMap.tsx`, `RoutePanel.tsx`, `SwarmIntelligenceView.tsx`)**:
+  - **Overview**: 3 KPI cards, Campus Map with **Mode A: Sensor Pheromone** (translucent digital attraction halos $S_j$), **Mode B: Swarm Optimization** (Step 0 initial sensor-driven matrix + real iteration replay & ant particles), and **Mode C: Final Route** (depot, skipped bins, numbered stops, directional arrows), plus `RoutePanel` comparing Conventional vs Demand-Driven distance and Original ACO vs SD-ACO cost, and compact `BinCardsGrid`.
+  - **Swarm Intelligence**: Displays `SD_ACO` parameters ($\tau_{\text{base}}, \lambda, \gamma, \alpha, \beta, \rho$), per-bin digital attractions & initial edge pheromones, Step 0..50 trace player, 5-algorithm bar comparison, and dual `SD_ACO` vs `ACO` convergence curves.
+  - **Controls & Diagnostics**: Retains virtual-bin controls (strictly isolated from `BIN_01`), persistent MQ135 baseline calibration (`Set Normal Baseline`), and ESP8266 serial gateway diagnostics.
 
 ---
 
-## Verified Build, Lint & Test Results
+## Verified Build, Lint, Benchmark & Test Results
 
-- **Backend Tests** (`python -m pytest backend/tests -v`): **43 passed** in `19.74s` (0 failed, 0 skipped) — includes gas baseline persistence/reclassification tests, legacy `mq2` + generic `gas` packet compatibility tests, and `OptimizationTrace` validation.
-- **ESP32 Firmware Compile** (`arduino-cli compile --fqbn esp32:esp32:esp32 firmware/esp32_bin`): **exit code 0** (`305,660` bytes flash [23%], `22,372` bytes dynamic RAM [6%]).
+- **Backend Tests** (`python -m pytest backend/tests -v`): **45 passed** in `38.15s` (0 failed, 0 skipped) — covers SD-ACO initial pheromone dependence on destination priority, evaporation/reinforcement bounds, fuller-bin attraction, post-collection attraction drop, offline exclusion, dynamic recalculation, source isolation, MQ135 baseline compatibility, and serial worker recovery.
+- **Multi-Seed Algorithm Benchmark** (`python -m backend.optimization.benchmark`): Executed across 5 scenarios and 5 seeds `[7, 21, 42, 84, 128]`; full measured table saved in [`docs/ACO_EVALUATION_RESULTS.md`](docs/ACO_EVALUATION_RESULTS.md) (on 1–5 eligible bins, both `ACO` and `SD_ACO` achieved `0.00%` optimality gap against `EXACT_OPTIMAL`; Conventional All-Bin Fixed was `11.36 km` vs `6.26–11.36 km` demand-driven distance depending on eligible count).
 - **Frontend Lint** (`npm run lint` in `frontend/`): **0 errors, 0 warnings**.
-- **Frontend Tests** (`npm run test` in `frontend/`): **4 passed** in `2.87s` (`src/App.test.tsx`).
-- **Frontend Production Build** (`npm run build` in `frontend/`): **succeeded in 5.57s** (`dist/index.html`, `dist/assets/index-QckEUq_E.css`, `dist/assets/index-tRaNoNZ4.js`).
-- **Physical Hardware Verification**: Pending board upload and live bench testing.
+- **Frontend Tests** (`npm run test` in `frontend/`): **4 passed** (`src/App.test.tsx`, `5.90s`).
+- **Frontend Production Build** (`npm run build` in `frontend/`): `tsc -b && vite build` succeeded in `6.30s` (`dist/index.html`, `dist/assets/index-HV-rJRrU.css`, `dist/assets/index-BYDL38k4.js`).
+- **ESP32 Firmware Compile** (prior check): `arduino-cli compile --fqbn esp32:esp32:esp32 firmware/esp32_bin` passed (`305,660` bytes flash); physical bench verification pending board upload/live gateway connection.
 
 ---
 
-## Exact Commands to Launch
+## Exact Commands to Launch & Verify
 
-1. **Start Backend** (Terminal 1; omit `SERIAL_PORT` for simulation-only or set `COMx` for live gateway):
+1. **Run Backend Tests & Benchmark**:
+   ```powershell
+   python -m pytest backend/tests -v
+   python -m backend.optimization.benchmark
+   ```
+2. **Start FastAPI Backend** (Terminal 1; set `SERIAL_PORT=COMx` in `.env` when using live ESP8266 gateway):
    ```powershell
    python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --reload
    ```
-2. **Start Frontend** (Terminal 2):
+3. **Start React + Vite Dashboard** (Terminal 2):
    ```powershell
    cd frontend
    npm run dev
    ```
    Open `http://127.0.0.1:5173`.
+4. **Frontend Checks**:
+   ```powershell
+   cd frontend
+   npm run lint
+   npm run test
+   npm run build
+   ```

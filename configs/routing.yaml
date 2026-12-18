@@ -1,5 +1,5 @@
 # =============================================================================
-# Routing Graph & Ant Colony Optimization Configuration (PRD Sections 10–12)
+# Routing Graph, ACO & SD-ACO Configuration (PRD Sections 10–12)
 # Distances represent synthetic graph units on a local planar map, NOT road GPS.
 # =============================================================================
 
@@ -13,7 +13,7 @@ graph:
   explicit_distance_matrix_km: null
 
 objective:
-  # Shared objective cost across Fixed-Order, Nearest Neighbor, and ACO
+  # Shared objective cost across Fixed-Order, Nearest Neighbor, ACO, and SD-ACO
   w_distance: 0.70
   w_urgency: 0.30
   epsilon: 1.0e-6
@@ -29,6 +29,14 @@ aco:
   min_pheromone: 0.01
   max_pheromone: 10.0
   default_seed: 42
+
+sd_aco:
+  # Sensor-Driven Pheromone ACO parameters:
+  # S_j = Priority_j ^ gamma
+  # tau_initial(i, j) = tau_base + lambda_sensor * S_j   (return to depot = tau_base)
+  tau_base: 0.1
+  lambda_sensor: 1.0
+  gamma: 1.0
 
 dynamic_updates:
   debounce_sec: 1.0

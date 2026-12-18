@@ -21,6 +21,7 @@ from backend.optimization.aco import (
     ConvergencePoint,
     OptimizationTrace,
     solve_aco,
+    solve_sd_aco,
 )
 from backend.optimization.baseline import (
     solve_exact_enumeration,
@@ -56,6 +57,9 @@ class RouteOptimizeRequest(BaseModel):
     alpha: Optional[float] = Field(default=None, ge=0.0)
     beta: Optional[float] = Field(default=None, ge=0.0)
     evaporation_rho: Optional[float] = Field(default=None, gt=0.0, lt=1.0)
+    tau_base: Optional[float] = Field(default=None, gt=0.0)
+    lambda_sensor: Optional[float] = Field(default=None, ge=0.0)
+    gamma: Optional[float] = Field(default=None, ge=0.0, le=5.0)
 
 
 class RouteCurrentResponse(BaseModel):
@@ -79,6 +83,7 @@ class RouteCurrentResponse(BaseModel):
     created_at: datetime
     trigger_reason: str = "manual"
     candidate_routes_evaluated: int = 0
+    sensor_attractions: dict[str, float] = Field(default_factory=dict)
     convergence_history: list[ConvergencePoint] = Field(default_factory=list)
     aco_trace: Optional[OptimizationTrace] = None
     parameters: dict[str, Any] = Field(default_factory=dict)
@@ -86,7 +91,7 @@ class RouteCurrentResponse(BaseModel):
 
 
 class RouteComparisonResponse(BaseModel):
-    """Identical-snapshot comparison across Fixed Order, Nearest Neighbor, and ACO."""
+    """Identical-snapshot comparison across Fixed Order, Nearest Neighbor, ACO, and SD-ACO."""
 
     snapshot_id: str
     created_at: datetime
@@ -97,9 +102,12 @@ class RouteComparisonResponse(BaseModel):
     exact_optimal: Optional[RouteResult] = None
     all_bin_reference: Optional[RouteResult] = None
     candidate_routes_evaluated: int = 0
+    sensor_attractions: dict[str, float] = Field(default_factory=dict)
     aco_convergence_history: list[ConvergencePoint] = Field(default_factory=list)
+    sd_aco_convergence_history: list[ConvergencePoint] = Field(default_factory=list)
     aco_trace: Optional[OptimizationTrace] = None
     aco_parameters: dict[str, Any] = Field(default_factory=dict)
+    sd_aco_parameters: dict[str, Any] = Field(default_factory=dict)
 
 
 class RoutingService:
@@ -327,7 +335,7 @@ class RoutingService:
                 distance_basis=distance_basis,
             )
 
-            # 3. Custom Ant Colony Optimization
+            # 3. Original Priority-Aware ACO (preserved for baseline comparison)
             aco_out = solve_aco(
                 graph=graph,
                 eligible_ids=eligible_ids,
@@ -346,7 +354,30 @@ class RoutingService:
                 distance_basis=distance_basis,
             )
 
-            # 4. Exact permutation enumeration for small eligible sets (N <= 7)
+            # 4. Proposed Sensor-Driven Pheromone ACO (SD-ACO, active primary route)
+            sd_aco_out = solve_sd_aco(
+                graph=graph,
+                eligible_ids=eligible_ids,
+                priorities=priorities,
+                snapshot_id=snapshot_id,
+                reference_distance_km=d_ref,
+                objective_config=obj_cfg,
+                aco_config=self.routing_config.aco,
+                sd_aco_config=self.routing_config.sd_aco,
+                vehicle_speed_kmh=speed_kmh,
+                seed=request.seed if request else None,
+                ants=request.ants if request else None,
+                iterations=request.iterations if request else None,
+                alpha=request.alpha if request else None,
+                beta=request.beta if request else None,
+                evaporation_rho=request.evaporation_rho if request else None,
+                tau_base=request.tau_base if request else None,
+                lambda_sensor=request.lambda_sensor if request else None,
+                gamma=request.gamma if request else None,
+                distance_basis=distance_basis,
+            )
+
+            # 5. Exact permutation enumeration for small eligible sets (N <= 7)
             exact_res: Optional[RouteResult] = None
             if len(eligible_ids) <= 7:
                 exact_res = solve_exact_enumeration(
@@ -360,7 +391,7 @@ class RoutingService:
                     distance_basis=distance_basis,
                 )
 
-            # 5. All-bin fixed reference (explicitly separated from fair comparison)
+            # 6. Conventional All-Bin Fixed Route (clearly separated from fair benchmark)
             all_ids = sorted(b.bin_id for b in bins_list)
             all_priorities = {b.bin_id: b.priority for b in bins_list}
             all_bin_ref = solve_fixed_order(
@@ -414,18 +445,17 @@ class RoutingService:
                     created_at=now,
                 )
 
-            aco_meta = {
+            orig_aco_meta = {
                 "params": aco_out.parameters,
                 "trigger_reason": reason,
                 "candidate_routes_evaluated": aco_out.trace.candidate_routes_evaluated,
                 "convergence_history": [
                     pt.model_dump(mode="json") for pt in aco_out.convergence_history
                 ],
-                "aco_trace": aco_out.trace.model_dump(mode="json"),
                 "excluded_bins": [e.model_dump(mode="json") for e in excluded_bins],
                 "eligible_bin_ids": eligible_ids,
             }
-            aco_route_id = self.db.save_route(
+            self.db.save_route(
                 snapshot_id=snapshot_id,
                 algorithm=RouteAlgorithm.ACO.value,
                 route=aco_out.result.route,
@@ -435,7 +465,36 @@ class RoutingService:
                 urgency_delay_score=aco_out.result.urgency_delay_score,
                 objective_cost=aco_out.result.objective_cost,
                 computation_ms=aco_out.result.computation_ms,
-                parameters=aco_meta,
+                parameters=orig_aco_meta,
+                created_at=now,
+            )
+
+            all_bin_attractions = {
+                b.bin_id: b.sensor_attraction for b in bins_list
+            }
+            sd_aco_meta = {
+                "params": sd_aco_out.parameters,
+                "trigger_reason": reason,
+                "candidate_routes_evaluated": sd_aco_out.trace.candidate_routes_evaluated,
+                "sensor_attractions": all_bin_attractions,
+                "convergence_history": [
+                    pt.model_dump(mode="json") for pt in sd_aco_out.convergence_history
+                ],
+                "aco_trace": sd_aco_out.trace.model_dump(mode="json"),
+                "excluded_bins": [e.model_dump(mode="json") for e in excluded_bins],
+                "eligible_bin_ids": eligible_ids,
+            }
+            sd_route_id = self.db.save_route(
+                snapshot_id=snapshot_id,
+                algorithm=RouteAlgorithm.SD_ACO.value,
+                route=sd_aco_out.result.route,
+                distance=sd_aco_out.result.distance_km,
+                distance_basis=sd_aco_out.result.distance_basis,
+                estimated_time=sd_aco_out.result.estimated_time_min,
+                urgency_delay_score=sd_aco_out.result.urgency_delay_score,
+                objective_cost=sd_aco_out.result.objective_cost,
+                computation_ms=sd_aco_out.result.computation_ms,
+                parameters=sd_aco_meta,
                 created_at=now,
             )
 
@@ -446,41 +505,44 @@ class RoutingService:
             self.optimization_count += 1
 
             logger.info(
-                "Optimized snapshot %s (reason=%s, eligible=%d, aco_dist=%.3f km, aco_cost=%.4f, ms=%.2f)",
+                "Optimized snapshot %s (reason=%s, eligible=%d, sd_aco_dist=%.3f km, sd_aco_cost=%.4f, ms=%.2f)",
                 snapshot_id,
                 reason,
                 len(eligible_ids),
-                aco_out.result.distance_km,
-                aco_out.result.objective_cost,
-                aco_out.result.computation_ms,
+                sd_aco_out.result.distance_km,
+                sd_aco_out.result.objective_cost,
+                sd_aco_out.result.computation_ms,
             )
 
             return RouteCurrentResponse(
-                route_id=aco_route_id,
-                algorithm=aco_out.result.algorithm,
+                route_id=sd_route_id,
+                algorithm=sd_aco_out.result.algorithm,
                 snapshot_id=snapshot_id,
-                route=aco_out.result.route,
-                eligible_bins=aco_out.result.eligible_bins,
+                route=sd_aco_out.result.route,
+                eligible_bins=sd_aco_out.result.eligible_bins,
                 eligible_bin_ids=eligible_ids,
-                visited_bins=aco_out.result.visited_bins,
-                distance_km=aco_out.result.distance_km,
-                estimated_time_min=aco_out.result.estimated_time_min,
-                urgency_delay_score=aco_out.result.urgency_delay_score,
-                objective_cost=aco_out.result.objective_cost,
-                computation_ms=aco_out.result.computation_ms,
-                distance_basis=aco_out.result.distance_basis,
+                visited_bins=sd_aco_out.result.visited_bins,
+                distance_km=sd_aco_out.result.distance_km,
+                estimated_time_min=sd_aco_out.result.estimated_time_min,
+                urgency_delay_score=sd_aco_out.result.urgency_delay_score,
+                objective_cost=sd_aco_out.result.objective_cost,
+                computation_ms=sd_aco_out.result.computation_ms,
+                distance_basis=sd_aco_out.result.distance_basis,
                 created_at=now,
                 trigger_reason=reason,
-                candidate_routes_evaluated=aco_out.trace.candidate_routes_evaluated,
-                convergence_history=aco_out.convergence_history,
-                aco_trace=aco_out.trace,
-                parameters=aco_out.parameters,
+                candidate_routes_evaluated=sd_aco_out.trace.candidate_routes_evaluated,
+                sensor_attractions=all_bin_attractions,
+                convergence_history=sd_aco_out.convergence_history,
+                aco_trace=sd_aco_out.trace,
+                parameters=sd_aco_out.parameters,
                 excluded_bins=excluded_bins,
             )
 
     def get_current_route(self) -> RouteCurrentResponse:
-        """Return latest persisted ACO route without mutating its generation timestamp."""
-        row = self.db.get_latest_route(algorithm=RouteAlgorithm.ACO.value)
+        """Return latest persisted SD-ACO (or fallback ACO) route without mutating timestamp."""
+        row = self.db.get_latest_route(algorithm=RouteAlgorithm.SD_ACO.value)
+        if row is None:
+            row = self.db.get_latest_route(algorithm=RouteAlgorithm.ACO.value)
         if row is None:
             raise NoRouteAvailableError(
                 "No route has been computed yet. Call POST /api/route/optimize first."
@@ -527,6 +589,10 @@ class RoutingService:
             candidate_routes_evaluated=int(
                 param_meta.get("candidate_routes_evaluated", 0)
             ),
+            sensor_attractions={
+                str(k): float(v)
+                for k, v in (param_meta.get("sensor_attractions") or {}).items()
+            },
             convergence_history=convergence,
             aco_trace=aco_trace,
             parameters=param_meta.get("params", {}),
@@ -534,7 +600,7 @@ class RoutingService:
         )
 
     def get_route_comparison(self) -> RouteComparisonResponse:
-        """Return Fixed Order, Nearest Neighbor, and ACO metrics from identical snapshot."""
+        """Return Fixed Order, Nearest Neighbor, ACO, and SD-ACO metrics from identical snapshot."""
         current = self.get_current_route()
         snapshot_id = current.snapshot_id
         with self.db.connection() as conn:
@@ -544,15 +610,26 @@ class RoutingService:
             ).fetchall()
 
         by_algo: dict[str, RouteResult] = {}
+        orig_aco_conv: list[ConvergencePoint] = []
+        orig_aco_params: dict[str, Any] = {}
+
         for r in rows:
             route_stops = json.loads(r["route_json"])
             visited = max(0, len(route_stops) - 2) if route_stops else 0
             algo = RouteAlgorithm(r["algorithm"])
+            if algo == RouteAlgorithm.ACO:
+                meta = json.loads(r["parameter_json"] or "{}")
+                orig_aco_conv = [
+                    ConvergencePoint.model_validate(pt)
+                    for pt in meta.get("convergence_history", [])
+                ]
+                orig_aco_params = meta.get("params", {})
+
             by_algo[algo.value] = RouteResult(
                 algorithm=algo,
                 snapshot_id=snapshot_id,
                 route=route_stops,
-                eligible_bins=current.eligible_bins,
+                eligible_bins=visited if algo == RouteAlgorithm.ALL_BIN_FIXED else current.eligible_bins,
                 visited_bins=visited,
                 distance_km=float(r["distance"]),
                 estimated_time_min=float(r["estimated_time"]),
@@ -569,6 +646,7 @@ class RoutingService:
                 RouteAlgorithm.FIXED_ORDER.value,
                 RouteAlgorithm.NEAREST_NEIGHBOR.value,
                 RouteAlgorithm.ACO.value,
+                RouteAlgorithm.SD_ACO.value,
             )
             if name in by_algo
         ]
@@ -583,7 +661,10 @@ class RoutingService:
             exact_optimal=by_algo.get(RouteAlgorithm.EXACT_OPTIMAL.value),
             all_bin_reference=by_algo.get(RouteAlgorithm.ALL_BIN_FIXED.value),
             candidate_routes_evaluated=current.candidate_routes_evaluated,
-            aco_convergence_history=current.convergence_history,
+            sensor_attractions=current.sensor_attractions,
+            aco_convergence_history=orig_aco_conv or current.convergence_history,
+            sd_aco_convergence_history=current.convergence_history,
             aco_trace=current.aco_trace,
-            aco_parameters=current.parameters,
+            aco_parameters=orig_aco_params,
+            sd_aco_parameters=current.parameters,
         )

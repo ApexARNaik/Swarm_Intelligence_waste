@@ -6,6 +6,7 @@ from backend.optimization.aco import (
     ConvergencePoint,
     OptimizationTrace,
     solve_aco,
+    solve_sd_aco,
 )
 from backend.optimization.baseline import (
     solve_exact_enumeration,
@@ -49,5 +50,6 @@ __all__ = [
     "solve_exact_enumeration",
     "solve_fixed_order",
     "solve_nearest_neighbor",
+    "solve_sd_aco",
     "validate_tour",
 ]

@@ -124,6 +124,14 @@ class ACOParametersConfig(BaseModel):
     default_seed: int = 42
 
 
+class SDACOParametersConfig(BaseModel):
+    """Sensor-Driven Pheromone ACO (SD-ACO) hyperparameters."""
+
+    tau_base: float = Field(default=0.1, gt=0.0)
+    lambda_sensor: float = Field(default=1.0, ge=0.0)
+    gamma: float = Field(default=1.0, ge=0.0, le=5.0)
+
+
 class DynamicUpdatesConfig(BaseModel):
     """Debouncing and trigger thresholds for dynamic route updates."""
 
@@ -138,6 +146,7 @@ class RoutingConfig(BaseModel):
     graph: RoutingGraphConfig = Field(default_factory=RoutingGraphConfig)
     objective: ObjectiveWeightsConfig = Field(default_factory=ObjectiveWeightsConfig)
     aco: ACOParametersConfig = Field(default_factory=ACOParametersConfig)
+    sd_aco: SDACOParametersConfig = Field(default_factory=SDACOParametersConfig)
     dynamic_updates: DynamicUpdatesConfig = Field(
         default_factory=DynamicUpdatesConfig
     )

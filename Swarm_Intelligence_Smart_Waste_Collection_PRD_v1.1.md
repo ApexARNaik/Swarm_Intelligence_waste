@@ -9,7 +9,7 @@
 | Physical smart bins | 1 (`BIN_01`: ESP32 + HC-SR04 + MQ135 + DHT11 + Ra-02 SX1278) |
 | Gateway | 1 ESP8266 (NodeMCU v2) + Ra-02 SX1278 (`GW_01`) |
 | Virtual smart bins | 4 by default (`BIN_02`–`BIN_05`); configurable |
-| Optimization | Ant Colony Optimization (ACO) |
+| Optimization | Custom Priority-Aware ACO & Sensor-Driven Pheromone ACO (`SD_ACO`) |
 | Backend and dashboard | FastAPI, SQLite (WAL), React 19 + Vite + TypeScript |
 
 ## 1. Executive Summary
@@ -318,29 +318,34 @@ Implement two deterministic baselines:
 
 A separate traditional all-bin fixed route (`ALL_BIN_FIXED`) and exact permutation enumeration (`EXACT_OPTIMAL` for small `N`) are also supported as analytical references. Clearly distinguish all-bin tours from fair routing-algorithm comparisons, which use the same eligible set.
 
-## 12. Ant Colony Optimization
+## 12. Ant Colony Optimization & Sensor-Driven Pheromone Variant (`SD_ACO`)
 
 ### 12.1 Purpose
 
-ACO searches for collection routes that account for both route distance and collection urgency. The problem is a priority-aware, single-vehicle routing problem with no measured weight constraint.
+ACO and its project-specific Sensor-Driven Pheromone variant (`SD_ACO`) search for collection routes balancing travel distance and collection urgency across a single-vehicle, priority-aware routing problem with no weight constraint. In `SD_ACO`, each bin's normalized priority generates a digital sensor attraction $S_j$ that seeds initial pheromone paths toward urgent bins. Both the original `ACO` algorithm and `SD_ACO` are preserved for transparent, identical-snapshot comparison.
 
 ### 12.2 Inputs and outputs
 
-Inputs: current eligible bins, priority scores, distance matrix, depot, algorithm parameters and deterministic seed (for experiments).
+Inputs: current eligible bins, priority scores, sensor attractions $S_j = \text{priority}_j^\gamma$, distance matrix, depot, algorithm parameters (`tau_base`, `lambda_sensor`, `gamma`, `alpha`, `beta`, `evaporation_rho`) and deterministic seed.
 
-Outputs: ordered visit sequence, distance, estimated time if speed is configured, urgency-delay metric, objective cost, computation time and eligible/visited counts.
+Outputs: ordered visit sequence, distance, estimated time if speed is configured, urgency-delay metric, objective cost, computation time, eligible/visited counts, `sensor_attractions`, `initial_pheromone_matrix`, convergence curves for `ACO` and `SD_ACO`, and bounded `OptimizationTrace`.
 
-### 12.3 Heuristic and transition rule
+### 12.3 Heuristic, pheromone initialization and transition rule
 
-For an ant at node i choosing an unvisited eligible node j:
+**Original Priority-Aware ACO (`ACO`)** uses uniform initialization $\tau(i,j) = 1.0$ and priority-weighted heuristic $\eta(i,j) = (\epsilon + \text{priority}[j]) / (\text{distance}[i,j] + \epsilon)$.
+
+**Sensor-Driven Pheromone ACO (`SD_ACO`)** separates sensor urgency into initial pheromone and uses pure inverse-distance in $\eta$ to avoid double-counting urgency:
 
 ```text
-eta(i,j) = (epsilon + priority[j]) / (distance[i,j] + epsilon)
-P(i,j) = tau(i,j)^alpha × eta(i,j)^beta
-         / sum over allowed k of tau(i,k)^alpha × eta(i,k)^beta
+S_j = priority[j]^gamma
+tau_initial(i, j) = tau_base + lambda_sensor * S_j   (for eligible destination bin j)
+tau_initial(i, 0) = tau_base                         (return to DEPOT)
+eta(i, j) = 1 / (distance[i, j] + epsilon)
+P(i, j) = [tau(i, j)^alpha * eta(i, j)^beta]
+          / sum over allowed k of [tau(i, k)^alpha * eta(i, k)^beta]
 ```
 
-tau is the pheromone value; alpha controls pheromone influence; beta controls heuristic influence; epsilon avoids division by zero. Ants construct valid tours without repeated bin visits.
+tau is the directed edge pheromone value; alpha controls pheromone influence; beta controls distance-heuristic influence; epsilon avoids division by zero. Ants construct valid tours without repeated bin visits.
 
 ### 12.4 Objective function
 
@@ -374,7 +379,7 @@ Apply a positive lower bound to pheromone values and optionally cap their maximu
 | Beta | 2.0 |
 | Evaporation rho | 0.3 |
 | Q | 1.0 |
-| Initial pheromone | 1.0 |
+| Initial pheromone (ACO / SD-ACO) | `1.0` uniform (`ACO`); `tau_base = 0.1`, `lambda_sensor = 1.0`, `gamma = 1.0` (`SD_ACO`) |
 | Min / Max pheromone | 0.01 / 10.0 |
 | Default seed | 42 (configurable) |
 
@@ -399,7 +404,7 @@ No load cell is available; therefore actual weight, load capacity and weight uti
 | Database | SQLite (WAL mode, `foreign_keys=ON`) |
 | Optimizer | Python, NumPy |
 | Frontend | React 19 + Vite + TypeScript (`lucide-react`) |
-| Map/graph | Custom SVG local planar coordinate map (`CollectionMap.tsx`) |
+| Map/graph | Custom SVG local planar campus map with Mode A (Sensor Pheromone), Mode B (Swarm Replay), Mode C (Final Route) (`CampusMap.tsx`) |
 | Tests | `pytest` (backend), `vitest` + `eslint` (frontend), `arduino-cli` compilation |
 
 All components run locally for the MVP.
@@ -414,7 +419,7 @@ All components run locally for the MVP.
 | GET | `/api/bin-history/{bin_id}` | Paginated historical observations |
 | POST | `/api/route/optimize` | Recalculate ACO and baseline routes from current snapshot |
 | GET | `/api/route/current` | Latest persisted ACO route and optimization metrics |
-| GET | `/api/route/comparison` | Fixed-Order, Nearest-Neighbor, and ACO results for matching snapshot |
+| GET | `/api/route/comparison` | Fixed-Order, Nearest-Neighbor, Original ACO, and SD-ACO results for matching snapshot (plus All-Bin & Exact references) |
 | GET | `/api/simulation/status` | Virtual-bin simulator status and configured virtual bin states |
 | POST | `/api/simulation/start` | Start periodic virtual-bin telemetry generation |
 | POST | `/api/simulation/stop` | Stop periodic virtual-bin telemetry generation |
@@ -429,7 +434,7 @@ Illustrative route response:
 
 ```json
 {
-  "algorithm": "ACO",
+  "algorithm": "SD_ACO",
   "snapshot_id": "snapshot-17",
   "route": ["DEPOT", "BIN_03", "BIN_01", "BIN_05", "DEPOT"],
   "eligible_bins": 3,
@@ -487,7 +492,7 @@ Provide a compact operator panel to select a virtual bin, adjust fill level and 
 
 ### 16.5 Algorithm comparison
 
-Compare fixed order, nearest neighbor and ACO using distance, estimated travel time, urgency delay, objective cost and compute time from the same snapshot. Show measured improvements only after experiments have been run.
+Compare Conventional Fixed (all bins, separate reference), Eligible Fixed Order, Nearest Neighbor, Original Priority-Aware ACO, and SD-ACO using distance, estimated travel time, urgency delay, objective cost and compute time from the same snapshot. Show measured improvements only after experiments have been run.
 
 ## 17. Reliability, Performance and Security
 
@@ -550,7 +555,7 @@ Test the gas indicator using safe approved test methods or controlled software r
 | Physical packet reception | Received/expected sequence counts within a defined test interval where sequence continuity is verified |
 | Route recalculation latency | Time from accepted triggering event to updated route availability |
 
-Evaluate fixed order, nearest neighbor and ACO on identical graphs and snapshots (`python -m backend.optimization.benchmark`, with synthetic benchmark results recorded in `docs/ACO_EVALUATION_RESULTS.md`). Run ACO with multiple recorded seeds and report mean, spread and best observed cost. Report both distance and urgency trade-offs: a route with higher distance can have lower total objective cost if urgent bins are served earlier. No guarantee that ACO always outperforms baselines is assumed.
+Evaluate Conventional Fixed, Eligible Fixed Order, Nearest Neighbor, Original ACO, and SD-ACO on identical graphs and snapshots (`python -m backend.optimization.benchmark`, with measured synthetic benchmark results recorded in `docs/ACO_EVALUATION_RESULTS.md`). Run both ACO variants with multiple recorded seeds and report mean, spread and best observed cost. Report both distance and urgency trade-offs: a route with higher distance can have lower total objective cost if urgent bins are served earlier, and do not assume SD-ACO strictly beats original ACO across every snapshot.
 
 Use actual hardware logs and actual algorithm outputs. Clearly identify the software-generated scenario data and do not present simulated travel distance, fuel savings, emissions reduction or overflow reductions as observed real-world outcomes.
 

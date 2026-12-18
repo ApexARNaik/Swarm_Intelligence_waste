@@ -12,7 +12,7 @@ Single source of truth: [`Swarm_Intelligence_Smart_Waste_Collection_PRD_v1.1.md`
 - **LoRa Gateway (`GW_01`)**: ESP8266 receiver forwarding LoRa packets and RSSI/SNR metadata to the laptop over USB serial (`115200` baud; no Wi-Fi or MQTT).
 - **Persistent Gas Baseline**: Normal-condition raw ADC baseline for `BIN_01` can be captured via the **Set Normal Baseline** button (`POST /api/bins/BIN_01/gas-baseline`) and persisted across backend restarts in SQLite; until configured, the dashboard shows **Baseline not set**.
 - **Virtual Bins (`BIN_02`–`BIN_05`)**: Configurable Python simulator feeding the exact same normalized schema, priority engine, and route optimizer (`source = SIMULATED`), while strictly isolated from overwriting `BIN_01`.
-- **Priority & Swarm Intelligence**: Fill-dominant priority scoring (`0.80 * fill + 0.15 * gas + 0.05 * age`) and priority-aware ACO (`20` ants × `50` iterations) with bounded real pheromone/ant-tour trace replay, compared against Fixed-Order and Nearest-Neighbor baselines on identical snapshots.
+- **Priority & Swarm Intelligence (SD-ACO)**: Fill-dominant priority scoring (`0.80 * fill + 0.15 * gas + 0.05 * age`) drives a **Sensor-Driven Pheromone ACO (`SD_ACO`)** variant (`S_j = Priority_j^gamma`, `tau_initial(i,j) = tau_base + lambda * S_j`, pure-distance heuristic `eta = 1 / (d + eps)`), compared on identical snapshots against Conventional Fixed (all bins), Eligible Fixed Order, Nearest Neighbor, and Original Priority-Aware ACO (`20` ants × `50` iterations) with 3 interactive map modes (`Sensor Pheromone`, `Swarm Optimization`, `Final Route`) and real pheromone/ant trace replay.
 - **Scope Boundaries**: No Wi-Fi, no MQTT, no load cells/weight sensors, no external map APIs, and no cloud dependencies.
 
 ---
@@ -29,8 +29,8 @@ Single source of truth: [`Swarm_Intelligence_Smart_Waste_Collection_PRD_v1.1.md`
 │   ├── db/                  # SQLite WAL schema and persistence layer
 │   ├── ingestion/           # pyserial gateway worker, parser & diagnostic CLI
 │   ├── models/              # Shared Pydantic telemetry & route contracts
-│   ├── optimization/        # Graph cost, baselines, custom ACO + trace & benchmark
-│   ├── services/            # Telemetry normalization, gas baseline & priority engine
+│   ├── optimization/        # Graph cost, baselines, Original ACO, SD-ACO + trace & benchmark
+│   ├── services/            # Telemetry normalization, gas baseline & priority/attraction engine
 │   ├── simulation/          # Configurable virtual-bin simulator
 │   └── tests/               # pytest unit and integration tests
 ├── frontend/
@@ -44,8 +44,8 @@ Single source of truth: [`Swarm_Intelligence_Smart_Waste_Collection_PRD_v1.1.md`
 ├── docs/
 │   ├── ARCHITECTURE.md      # Module boundaries and system design
 │   ├── TELEMETRY_SCHEMA.md  # Canonical packet, serial, and backend schemas
-│   ├── ACO_ROUTING_SPEC.md  # ACO mathematics, pseudocode & methodology
-│   ├── ACO_EVALUATION_RESULTS.md
+│   ├── ACO_ROUTING_SPEC.md  # SD-ACO vs ACO math, pseudocode & methodology
+│   ├── ACO_EVALUATION_RESULTS.md # Measured 5-algorithm multi-seed benchmark output
 │   └── IMPLEMENTATION_PLAN.md
 ├── .env.example             # Configurable environment variables (no hardcoded COM ports)
 ├── requirements.txt         # Python dependencies

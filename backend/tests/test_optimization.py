@@ -13,17 +13,19 @@ from backend.config import (
     ACOParametersConfig,
     ObjectiveWeightsConfig,
     RoutingGraphConfig,
+    SDACOParametersConfig,
     Settings,
 )
 from backend.main import create_app
-from backend.models.telemetry import BinSource, TelemetryIngest
-from backend.optimization.aco import solve_aco
+from backend.models.telemetry import BinSource, RouteAlgorithm, TelemetryIngest
+from backend.optimization.aco import solve_aco, solve_sd_aco
 from backend.optimization.baseline import (
     solve_exact_enumeration,
     solve_fixed_order,
     solve_nearest_neighbor,
 )
 from backend.optimization.cost import GraphNode, RoutingGraph, validate_tour
+from backend.services.priority import compute_sensor_attraction
 
 
 def _sample_graph() -> RoutingGraph:
@@ -307,8 +309,16 @@ def test_route_api_endpoints_and_offline_exclusion(tmp_path: Path) -> None:
         opt_resp = client.post("/api/route/optimize", json={"seed": 42})
         assert opt_resp.status_code == 200
         opt_data = opt_resp.json()
-        assert opt_data["algorithm"] == "ACO"
+        assert opt_data["algorithm"] == "SD_ACO"
         assert set(opt_data["eligible_bin_ids"]) == {"BIN_01", "BIN_02", "BIN_04"}
+        assert set(opt_data["sensor_attractions"].keys()) == {
+            "BIN_01",
+            "BIN_02",
+            "BIN_03",
+            "BIN_04",
+            "BIN_05",
+        }
+        assert opt_data["sensor_attractions"]["BIN_03"] == 0.0
         assert opt_data["visited_bins"] == 3
         assert opt_data["route"][0] == "DEPOT" and opt_data["route"][-1] == "DEPOT"
         assert "BIN_03" not in opt_data["route"]
@@ -316,6 +326,8 @@ def test_route_api_endpoints_and_offline_exclusion(tmp_path: Path) -> None:
         assert len(opt_data["convergence_history"]) == 50
         assert opt_data["candidate_routes_evaluated"] == 1000
         assert opt_data["aco_trace"] is not None
+        assert opt_data["aco_trace"]["algorithm"] == "SD_ACO"
+        assert len(opt_data["aco_trace"]["initial_pheromone_matrix"]) == 4  # DEPOT + 3 eligible
         assert len(opt_data["aco_trace"]["sampled_iterations"]) == 20
 
         excluded_map = {e["bin_id"]: e for e in opt_data["excluded_bins"]}
@@ -336,7 +348,10 @@ def test_route_api_endpoints_and_offline_exclusion(tmp_path: Path) -> None:
             "FIXED_ORDER",
             "NEAREST_NEIGHBOR",
             "ACO",
+            "SD_ACO",
         ]
+        assert len(comp["aco_convergence_history"]) == 50
+        assert len(comp["sd_aco_convergence_history"]) == 50
         assert comp["exact_optimal"]["algorithm"] == "EXACT_OPTIMAL"
         assert comp["all_bin_reference"]["algorithm"] == "ALL_BIN_FIXED"
         assert comp["all_bin_reference"]["visited_bins"] == 5
@@ -399,3 +414,150 @@ def test_dynamic_debouncing_and_concurrent_run_serialization(tmp_path: Path) -> 
             t.join()
         assert not errors
         assert routing.optimization_count == base_count + 5
+
+
+def test_sd_aco_sensor_attraction_initial_pheromone_and_evolution() -> None:
+    """Verify SD-ACO S_j = Priority^gamma, tau_init = tau_base + lambda*S_j, and updates."""
+    assert compute_sensor_attraction(0.90, gamma=1.0) > compute_sensor_attraction(0.50, gamma=1.0)
+    assert compute_sensor_attraction(0.80, gamma=2.0) == pytest.approx(0.64)
+
+    graph = _sample_graph()
+    eligible = ["BIN_01", "BIN_02", "BIN_03", "BIN_04"]
+    priorities = {"BIN_01": 0.92, "BIN_02": 0.65, "BIN_03": 0.85, "BIN_04": 0.45}
+    ref_dist = solve_fixed_order(
+        graph=graph,
+        eligible_ids=eligible,
+        priorities=priorities,
+        snapshot_id="sd_snap",
+        reference_distance_km=1.0,
+        objective_config=ObjectiveWeightsConfig(),
+        vehicle_speed_kmh=18.0,
+    ).distance_km
+
+    aco_cfg = ACOParametersConfig(ants=15, iterations=20, initial_pheromone=1.0, evaporation_rho=0.3)
+    sd_cfg = SDACOParametersConfig(tau_base=0.1, lambda_sensor=1.5, gamma=1.2)
+
+    orig_out = solve_aco(
+        graph=graph,
+        eligible_ids=eligible,
+        priorities=priorities,
+        snapshot_id="sd_snap",
+        reference_distance_km=ref_dist,
+        objective_config=ObjectiveWeightsConfig(),
+        aco_config=aco_cfg,
+        vehicle_speed_kmh=18.0,
+        seed=42,
+    )
+    sd_out = solve_sd_aco(
+        graph=graph,
+        eligible_ids=eligible,
+        priorities=priorities,
+        snapshot_id="sd_snap",
+        reference_distance_km=ref_dist,
+        objective_config=ObjectiveWeightsConfig(),
+        aco_config=aco_cfg,
+        sd_aco_config=sd_cfg,
+        vehicle_speed_kmh=18.0,
+        seed=42,
+    )
+
+    assert orig_out.result.algorithm == RouteAlgorithm.ACO
+    assert sd_out.result.algorithm == RouteAlgorithm.SD_ACO
+    validate_tour(sd_out.result.route, depot_id="DEPOT", eligible_ids=eligible)
+    assert len(set(sd_out.result.route[1:-1])) == len(eligible)
+
+    # Check sensor attraction ordering and initial pheromone dependence on destination bin
+    attr = sd_out.trace.sensor_attractions
+    assert attr["BIN_01"] > attr["BIN_03"] > attr["BIN_02"] > attr["BIN_04"]
+
+    nodes = sd_out.trace.node_ids
+    assert nodes == ["DEPOT", "BIN_01", "BIN_02", "BIN_03", "BIN_04"]
+    init_mat = sd_out.trace.initial_pheromone_matrix
+    for i in range(len(nodes)):
+        assert init_mat[i][i] == 0.0
+        for j, dst in enumerate(nodes):
+            if i == j:
+                continue
+            if dst == "DEPOT":
+                assert init_mat[i][j] == pytest.approx(sd_cfg.tau_base, abs=1e-4)
+            else:
+                expected_tau = sd_cfg.tau_base + sd_cfg.lambda_sensor * attr[dst]
+                assert init_mat[i][j] == pytest.approx(expected_tau, abs=1e-4)
+
+    # Initial pheromone values to higher-priority BIN_01 exceed those to lower-priority BIN_04
+    idx_1 = nodes.index("BIN_01")
+    idx_4 = nodes.index("BIN_04")
+    assert init_mat[0][idx_1] > init_mat[0][idx_4]
+
+    # Pheromone values change during ACO iterations and remain within bounds
+    first_mat = sd_out.trace.sampled_iterations[0].pheromone_matrix
+    last_mat = sd_out.trace.sampled_iterations[-1].pheromone_matrix
+    assert first_mat != init_mat
+    assert last_mat != first_mat
+    for step in sd_out.trace.sampled_iterations:
+        assert step.min_pheromone >= aco_cfg.min_pheromone
+        assert step.max_pheromone <= aco_cfg.max_pheromone
+
+
+def test_sd_aco_dynamic_feedback_collection_and_isolation(tmp_path: Path) -> None:
+    """Verify fuller bins attract more, collection drops attraction, offline excluded, physical isolated."""
+    settings = Settings(
+        app_env="test",
+        database_path=str(tmp_path / "sd_dynamic.db"),
+        serial_port="",
+        optimizer_debounce_sec=0.0,
+    )
+    with TestClient(create_app(settings_override=settings)) as client:
+        # Record physical BIN_01 observation (high fill)
+        client.app.state.telemetry_service.record_telemetry(
+            TelemetryIngest(
+                bin_id="BIN_01",
+                source=BinSource.PHYSICAL,
+                gateway_id="GW_01",
+                boot_id="S1",
+                packet_id=10,
+                distance_cm=11.0,  # ~96.7% with default config or check fill via API
+                mq2_raw=600,
+                rssi_dbm=-71.0,
+            )
+        )
+        # Patch simulated bins with distinct fill levels (normal gas/age factors equalized)
+        client.patch("/api/simulation/bins/BIN_02", json={"fill_percent": 90.0})
+        client.patch("/api/simulation/bins/BIN_03", json={"fill_percent": 68.0})
+        client.patch("/api/simulation/bins/BIN_04", json={"fill_percent": 30.0})
+        client.patch("/api/simulation/bins/BIN_05", json={"fill_percent": 75.0, "online": False})
+
+        bins_map = {b["bin_id"]: b for b in client.get("/api/bins").json()["bins"]}
+        # Equal non-fill factors -> fuller BIN_02 has higher sensor_attraction than BIN_03/BIN_04
+        assert bins_map["BIN_02"]["sensor_attraction"] > bins_map["BIN_03"]["sensor_attraction"]
+        assert bins_map["BIN_03"]["sensor_attraction"] > bins_map["BIN_04"]["sensor_attraction"]
+        # Offline BIN_05 has zero attraction and is excluded
+        assert bins_map["BIN_05"]["sensor_attraction"] == 0.0
+
+        curr = client.get("/api/route/current").json()
+        assert curr["algorithm"] == "SD_ACO"
+        assert "BIN_04" not in curr["eligible_bin_ids"]
+        assert "BIN_05" not in curr["eligible_bin_ids"]
+        assert set(curr["eligible_bin_ids"]) == {"BIN_01", "BIN_02", "BIN_03"}
+        # Trace outputs match active route
+        assert curr["aco_trace"]["sampled_iterations"][-1]["global_best_route"] == curr["route"]
+
+        # Collect BIN_02 -> reduces simulated fill and sensor attraction, updates dynamic route
+        prev_attr_2 = bins_map["BIN_02"]["sensor_attraction"]
+        col = client.post("/api/collection/events", json={"bin_id": "BIN_02"})
+        assert col.status_code == 200
+        bins_after = {b["bin_id"]: b for b in client.get("/api/bins").json()["bins"]}
+        assert bins_after["BIN_02"]["current_fill_percent"] == 0.0
+        assert bins_after["BIN_02"]["sensor_attraction"] < prev_attr_2
+
+        updated_route = client.get("/api/route/current").json()
+        assert "BIN_02" not in updated_route["eligible_bin_ids"]
+
+        # Resetting simulation must NEVER touch physical BIN_01 telemetry or attraction
+        phys_fill_before = bins_after["BIN_01"]["current_fill_percent"]
+        phys_attr_before = bins_after["BIN_01"]["sensor_attraction"]
+        client.post("/api/simulation/reset")
+        bins_after_reset = {b["bin_id"]: b for b in client.get("/api/bins").json()["bins"]}
+        assert bins_after_reset["BIN_01"]["source"] == "PHYSICAL"
+        assert bins_after_reset["BIN_01"]["current_fill_percent"] == phys_fill_before
+        assert bins_after_reset["BIN_01"]["sensor_attraction"] == phys_attr_before

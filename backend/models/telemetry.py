@@ -54,6 +54,7 @@ class RouteAlgorithm(str, Enum):
     FIXED_ORDER = "FIXED_ORDER"
     NEAREST_NEIGHBOR = "NEAREST_NEIGHBOR"
     ACO = "ACO"
+    SD_ACO = "SD_ACO"
     ALL_BIN_FIXED = "ALL_BIN_FIXED"
     EXACT_OPTIMAL = "EXACT_OPTIMAL"
 
@@ -234,6 +235,7 @@ class BinState(BaseModel):
     gas_status_label: str = "Baseline not set"
     status: BinStatus = BinStatus.OFFLINE
     priority: float = Field(default=0.0, ge=0.0, le=1.0)
+    sensor_attraction: float = Field(default=0.0, ge=0.0, le=1.0)
     eligible: bool = False
     exclusion_reason: Optional[str] = None
     operator_review_required: bool = True

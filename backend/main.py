@@ -58,6 +58,7 @@ def create_app(settings_override: Optional[Settings] = None) -> FastAPI:
             settings=settings,
             bins_config=bins_config,
             hardware_config=hardware_config,
+            attraction_gamma=routing_config.sd_aco.gamma,
         )
         routing_service = RoutingService(
             db=db,

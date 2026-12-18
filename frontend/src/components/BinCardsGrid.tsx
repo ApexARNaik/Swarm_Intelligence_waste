@@ -101,8 +101,8 @@ export function BinCardsGrid({
                   <strong>{formatNumber(bin.current_humidity_percent, 0, "%")}</strong>
                 </div>
                 <div>
-                  <span>Priority</span>
-                  <strong>{bin.priority.toFixed(2)}</strong>
+                  <span>Attraction S</span>
+                  <strong>{bin.sensor_attraction.toFixed(2)}</strong>
                 </div>
               </div>
 
@@ -144,6 +144,9 @@ export function BinCardsGrid({
               {isExpanded && (
                 <div className="bin-expanded">
                   <div className="bin-expanded-grid">
+                    <span>
+                      Priority: <strong>{bin.priority.toFixed(3)}</strong>
+                    </span>
                     <span>
                       {isPhysical ? "MQ135 RAW" : "Gas RAW"}:{" "}
                       <strong>{bin.gas_raw ?? "—"}</strong>

@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS bins (
     status TEXT NOT NULL DEFAULT 'OFFLINE'
         CHECK (status IN ('LOW', 'MEDIUM', 'HIGH', 'CRITICAL', 'OFFLINE', 'STALE', 'UNKNOWN')),
     priority REAL NOT NULL DEFAULT 0.0 CHECK (priority >= 0.0 AND priority <= 1.0),
+    sensor_attraction REAL NOT NULL DEFAULT 0.0 CHECK (sensor_attraction >= 0.0 AND sensor_attraction <= 1.0),
     eligible INTEGER NOT NULL DEFAULT 0 CHECK (eligible IN (0, 1)),
     exclusion_reason TEXT,
     operator_review_required INTEGER NOT NULL DEFAULT 1 CHECK (operator_review_required IN (0, 1)),
@@ -84,7 +85,7 @@ CREATE TABLE IF NOT EXISTS routes (
     snapshot_id TEXT NOT NULL,
     created_at TEXT NOT NULL,
     algorithm TEXT NOT NULL
-        CHECK (algorithm IN ('FIXED_ORDER', 'NEAREST_NEIGHBOR', 'ACO', 'ALL_BIN_FIXED', 'EXACT_OPTIMAL')),
+        CHECK (algorithm IN ('FIXED_ORDER', 'NEAREST_NEIGHBOR', 'ACO', 'SD_ACO', 'ALL_BIN_FIXED', 'EXACT_OPTIMAL')),
     route_json TEXT NOT NULL,
     distance REAL NOT NULL CHECK (distance >= 0.0),
     distance_basis TEXT NOT NULL DEFAULT 'SIMULATED_GRAPH',

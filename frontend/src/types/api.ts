@@ -13,6 +13,7 @@ export type RouteAlgorithm =
   | "FIXED_ORDER"
   | "NEAREST_NEIGHBOR"
   | "ACO"
+  | "SD_ACO"
   | "ALL_BIN_FIXED"
   | "EXACT_OPTIMAL";
 
@@ -44,6 +45,7 @@ export interface BinDetail {
   gas_status_label: string;
   status: BinStatus;
   priority: number;
+  sensor_attraction: number;
   eligible: boolean;
   exclusion_reason: string | null;
   operator_review_required: boolean;
@@ -185,7 +187,10 @@ export interface ACOTraceIteration {
 }
 
 export interface OptimizationTrace {
+  algorithm?: RouteAlgorithm;
   node_ids: string[];
+  sensor_attractions?: Record<string, number>;
+  initial_pheromone_matrix?: number[][];
   candidate_routes_evaluated: number;
   sampled_iterations: ACOTraceIteration[];
 }
@@ -213,6 +218,7 @@ export interface RouteCurrentResponse {
   created_at: string;
   trigger_reason: string;
   candidate_routes_evaluated: number;
+  sensor_attractions: Record<string, number>;
   convergence_history: ConvergencePoint[];
   aco_trace: OptimizationTrace | null;
   parameters: Record<string, unknown>;
@@ -244,9 +250,12 @@ export interface RouteComparisonResponse {
   exact_optimal: RouteResult | null;
   all_bin_reference: RouteResult | null;
   candidate_routes_evaluated: number;
+  sensor_attractions: Record<string, number>;
   aco_convergence_history: ConvergencePoint[];
+  sd_aco_convergence_history: ConvergencePoint[];
   aco_trace: OptimizationTrace | null;
   aco_parameters: Record<string, unknown>;
+  sd_aco_parameters: Record<string, unknown>;
 }
 
 export interface SimulatedBinState {

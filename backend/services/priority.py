@@ -12,13 +12,22 @@ from backend.models.telemetry import BinStatus, GasIndicator
 
 @dataclass(frozen=True)
 class PriorityEvaluation:
-    """Computed status, priority, eligibility, and review flags for a bin."""
+    """Computed status, priority, sensor attraction S_j, eligibility, and review flags."""
 
     status: BinStatus
     priority: float
+    sensor_attraction: float
     eligible: bool
     exclusion_reason: Optional[str]
     operator_review_required: bool
+
+
+def compute_sensor_attraction(priority: float, gamma: float = 1.0) -> float:
+    """Compute sensor-driven pheromone attraction S_j = Priority_j ^ gamma."""
+    clamped_p = max(0.0, min(float(priority), 1.0))
+    if clamped_p <= 0.0:
+        return 0.0
+    return round(min(clamped_p ** max(0.0, float(gamma)), 1.0), 6)
 
 
 def classify_fill_status(
@@ -51,12 +60,14 @@ def evaluate_bin_priority(
     offline_reason: Optional[str] = None,
     thresholds: StatusThresholdsConfig,
     priority_config: EligibilityPriorityConfig,
+    attraction_gamma: float = 1.0,
 ) -> PriorityEvaluation:
-    """Evaluate bin operational status, priority score, and collection eligibility."""
+    """Evaluate bin operational status, priority score, attraction S_j, and eligibility."""
     if not is_online:
         return PriorityEvaluation(
             status=BinStatus.OFFLINE,
             priority=0.0,
+            sensor_attraction=0.0,
             eligible=False,
             exclusion_reason=offline_reason or "Bin is offline",
             operator_review_required=True,
@@ -66,6 +77,7 @@ def evaluate_bin_priority(
         return PriorityEvaluation(
             status=BinStatus.OFFLINE,
             priority=0.0,
+            sensor_attraction=0.0,
             eligible=False,
             exclusion_reason="No telemetry received (offline)",
             operator_review_required=True,
@@ -75,6 +87,7 @@ def evaluate_bin_priority(
         return PriorityEvaluation(
             status=BinStatus.STALE,
             priority=0.0,
+            sensor_attraction=0.0,
             eligible=False,
             exclusion_reason="Telemetry stale; exceeded freshness timeout",
             operator_review_required=True,
@@ -84,6 +97,7 @@ def evaluate_bin_priority(
         return PriorityEvaluation(
             status=BinStatus.UNKNOWN,
             priority=0.0,
+            sensor_attraction=0.0,
             eligible=False,
             exclusion_reason="Invalid or missing fill reading",
             operator_review_required=True,
@@ -111,6 +125,7 @@ def evaluate_bin_priority(
         + weights.age * age_factor
     )
     priority = round(max(0.0, min(raw_priority, 1.0)), 6)
+    sensor_attraction = compute_sensor_attraction(priority, attraction_gamma)
 
     fill_eligible = fill_percent >= priority_config.eligibility_fill_threshold_percent
     gas_eligible = (
@@ -133,6 +148,7 @@ def evaluate_bin_priority(
     return PriorityEvaluation(
         status=status,
         priority=priority,
+        sensor_attraction=sensor_attraction,
         eligible=eligible,
         exclusion_reason=exclusion_reason,
         operator_review_required=operator_review_required,

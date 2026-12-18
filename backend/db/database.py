@@ -121,6 +121,41 @@ class Database:
                 conn.execute(
                     "ALTER TABLE bins ADD COLUMN is_online INTEGER NOT NULL DEFAULT 1 CHECK (is_online IN (0, 1));"
                 )
+            if "sensor_attraction" not in cols:
+                conn.execute(
+                    "ALTER TABLE bins ADD COLUMN sensor_attraction REAL NOT NULL DEFAULT 0.0 CHECK (sensor_attraction >= 0.0 AND sensor_attraction <= 1.0);"
+                )
+            # Ensure routes CHECK constraint includes SD_ACO if migrating an existing DB
+            routes_sql_row = conn.execute(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name='routes';"
+            ).fetchone()
+            if routes_sql_row and "'SD_ACO'" not in str(routes_sql_row["sql"]):
+                conn.execute("PRAGMA foreign_keys=OFF;")
+                conn.executescript(
+                    """
+                    CREATE TABLE routes_migrated (
+                        route_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        snapshot_id TEXT NOT NULL,
+                        created_at TEXT NOT NULL,
+                        algorithm TEXT NOT NULL
+                            CHECK (algorithm IN ('FIXED_ORDER', 'NEAREST_NEIGHBOR', 'ACO', 'SD_ACO', 'ALL_BIN_FIXED', 'EXACT_OPTIMAL')),
+                        route_json TEXT NOT NULL,
+                        distance REAL NOT NULL CHECK (distance >= 0.0),
+                        distance_basis TEXT NOT NULL DEFAULT 'SIMULATED_GRAPH',
+                        estimated_time REAL NOT NULL CHECK (estimated_time >= 0.0),
+                        urgency_delay_score REAL NOT NULL CHECK (urgency_delay_score >= 0.0),
+                        objective_cost REAL NOT NULL CHECK (objective_cost >= 0.0),
+                        computation_ms REAL NOT NULL CHECK (computation_ms >= 0.0),
+                        parameter_json TEXT NOT NULL DEFAULT '{}',
+                        FOREIGN KEY (snapshot_id) REFERENCES route_snapshots (snapshot_id) ON DELETE CASCADE
+                    );
+                    INSERT INTO routes_migrated SELECT * FROM routes;
+                    DROP TABLE routes;
+                    ALTER TABLE routes_migrated RENAME TO routes;
+                    CREATE INDEX IF NOT EXISTS idx_routes_snapshot_created ON routes (snapshot_id, created_at DESC);
+                    """
+                )
+                conn.execute("PRAGMA foreign_keys=ON;")
 
     def get_journal_mode(self) -> str:
         """Return active SQLite journal_mode (expected 'wal' for file DBs)."""
@@ -243,6 +278,7 @@ class Database:
         *,
         status: BinStatus,
         priority: float,
+        sensor_attraction: float = 0.0,
         eligible: bool,
         exclusion_reason: Optional[str],
         operator_review_required: bool,
@@ -320,6 +356,7 @@ class Database:
                     gas_indicator = ?,
                     status = ?,
                     priority = ?,
+                    sensor_attraction = ?,
                     eligible = ?,
                     exclusion_reason = ?,
                     operator_review_required = ?,
@@ -343,6 +380,7 @@ class Database:
                     obs.gas_indicator.value,
                     status.value,
                     priority,
+                    sensor_attraction,
                     1 if eligible else 0,
                     exclusion_reason,
                     1 if operator_review_required else 0,
@@ -388,6 +426,8 @@ class Database:
                 UPDATE bins
                 SET is_online = ?,
                     status = CASE WHEN ? = 0 THEN 'OFFLINE' ELSE status END,
+                    priority = CASE WHEN ? = 0 THEN 0.0 ELSE priority END,
+                    sensor_attraction = CASE WHEN ? = 0 THEN 0.0 ELSE sensor_attraction END,
                     eligible = CASE WHEN ? = 0 THEN 0 ELSE eligible END,
                     operator_review_required = CASE WHEN ? = 0 THEN 1 ELSE operator_review_required END,
                     exclusion_reason = CASE WHEN ? = 0 THEN ? ELSE exclusion_reason END,
@@ -395,6 +435,8 @@ class Database:
                 WHERE bin_id = ? AND source = 'SIMULATED';
                 """,
                 (
+                    1 if is_online else 0,
+                    1 if is_online else 0,
                     1 if is_online else 0,
                     1 if is_online else 0,
                     1 if is_online else 0,
@@ -431,6 +473,8 @@ class Database:
                 UPDATE bins
                 SET is_online = 0,
                     status = 'OFFLINE',
+                    priority = 0.0,
+                    sensor_attraction = 0.0,
                     eligible = 0,
                     operator_review_required = 1,
                     exclusion_reason = ?,
@@ -716,6 +760,7 @@ class Database:
         gas_indicator: GasIndicator,
         status: BinStatus,
         priority: float,
+        sensor_attraction: float = 0.0,
         eligible: bool,
         exclusion_reason: Optional[str],
         operator_review_required: bool,
@@ -728,6 +773,7 @@ class Database:
                 SET gas_indicator = ?,
                     status = ?,
                     priority = ?,
+                    sensor_attraction = ?,
                     eligible = ?,
                     exclusion_reason = ?,
                     operator_review_required = ?,
@@ -738,6 +784,7 @@ class Database:
                     gas_indicator.value,
                     status.value,
                     priority,
+                    sensor_attraction,
                     1 if eligible else 0,
                     exclusion_reason,
                     1 if operator_review_required else 0,

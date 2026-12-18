@@ -56,12 +56,14 @@ class TelemetryService:
         settings: Settings,
         bins_config: BinsConfig,
         hardware_config: dict[str, Any],
+        attraction_gamma: float = 1.0,
         on_state_change: Optional[Callable[[str, bool], Any]] = None,
     ) -> None:
         self.db = db
         self.settings = settings
         self.bins_config = bins_config
         self.hardware_config = hardware_config
+        self.attraction_gamma = attraction_gamma
         self.on_state_change = on_state_change
 
     def notify_change(self, reason: str, *, force: bool = False) -> None:
@@ -291,12 +293,14 @@ class TelemetryService:
             is_stale=False,
             thresholds=self.bins_config.status_thresholds,
             priority_config=self.bins_config.eligibility_and_priority,
+            attraction_gamma=self.attraction_gamma,
         )
 
         reading_id = self.db.record_observation(
             obs,
             status=evaluation.status,
             priority=evaluation.priority,
+            sensor_attraction=evaluation.sensor_attraction,
             eligible=evaluation.eligible,
             exclusion_reason=evaluation.exclusion_reason,
             operator_review_required=evaluation.operator_review_required,
@@ -347,6 +351,7 @@ class TelemetryService:
             offline_reason=row["exclusion_reason"] if not is_online else None,
             thresholds=self.bins_config.status_thresholds,
             priority_config=self.bins_config.eligibility_and_priority,
+            attraction_gamma=self.attraction_gamma,
         )
 
         is_physical = source == BinSource.PHYSICAL
@@ -384,6 +389,7 @@ class TelemetryService:
             gas_status_label=gas_status_label,
             status=evaluation.status,
             priority=evaluation.priority,
+            sensor_attraction=evaluation.sensor_attraction,
             eligible=evaluation.eligible,
             exclusion_reason=evaluation.exclusion_reason,
             operator_review_required=evaluation.operator_review_required,
@@ -559,12 +565,14 @@ class TelemetryService:
             offline_reason=row["exclusion_reason"] if not is_online else None,
             thresholds=self.bins_config.status_thresholds,
             priority_config=self.bins_config.eligibility_and_priority,
+            attraction_gamma=self.attraction_gamma,
         )
         self.db.update_bin_gas_classification(
             bin_id=bin_id,
             gas_indicator=new_indicator,
             status=evaluation.status,
             priority=evaluation.priority,
+            sensor_attraction=evaluation.sensor_attraction,
             eligible=evaluation.eligible,
             exclusion_reason=evaluation.exclusion_reason,
             operator_review_required=evaluation.operator_review_required,

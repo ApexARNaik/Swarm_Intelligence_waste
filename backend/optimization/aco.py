@@ -1,9 +1,14 @@
-"""Custom priority-aware Ant Colony Optimization solver (PRD Section 12).
+"""Priority-Aware ACO and Sensor-Driven Pheromone ACO (SD-ACO) solvers.
 
-No external TSP/VRP solver library is used. Implements directed pheromone
-matrices, priority-weighted heuristic desirability, probabilistic roulette-wheel
-transition, evaporation, reinforcement, bounded pheromones, convergence
-tracking, and a bounded optimization trace of real ant tours & pheromones.
+No external TSP/VRP solver library is used. Preserves the original
+priority-aware ACO (`solve_aco`) for baseline comparison and implements the
+Sensor-Driven Pheromone ACO variant (`solve_sd_aco`) where:
+  - Sensor-generated bin attraction: S_j = Priority_j ^ gamma
+  - Initial directed edge pheromone:
+      tau_initial(i, j) = tau_base + lambda * S_j   (to bin j)
+      tau_initial(i, 0) = tau_base                  (return to depot)
+  - Pure distance heuristic (avoiding priority double-counting):
+      eta(i, j) = 1 / (distance(i, j) + epsilon)
 """
 
 from __future__ import annotations
@@ -16,7 +21,11 @@ from typing import Any, Mapping, Optional
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
 
-from backend.config import ACOParametersConfig, ObjectiveWeightsConfig
+from backend.config import (
+    ACOParametersConfig,
+    ObjectiveWeightsConfig,
+    SDACOParametersConfig,
+)
 from backend.models.telemetry import RouteAlgorithm, RouteResult
 from backend.optimization.cost import (
     RouteEvaluation,
@@ -24,10 +33,11 @@ from backend.optimization.cost import (
     evaluate_route_cost,
     validate_tour,
 )
+from backend.services.priority import compute_sensor_attraction
 
 
 class ConvergencePoint(BaseModel):
-    """Per-iteration convergence telemetry emitted by the ACO solver."""
+    """Per-iteration convergence telemetry emitted by ACO / SD-ACO."""
 
     model_config = ConfigDict(allow_inf_nan=False)
 
@@ -39,7 +49,7 @@ class ConvergencePoint(BaseModel):
 
 
 class ACOTraceIteration(BaseModel):
-    """Bounded snapshot of one real ACO iteration for visualization replay."""
+    """Bounded snapshot of one real iteration for visualization replay."""
 
     model_config = ConfigDict(allow_inf_nan=False)
 
@@ -57,18 +67,21 @@ class ACOTraceIteration(BaseModel):
 
 
 class OptimizationTrace(BaseModel):
-    """Bounded trace of real candidate tours and pheromone matrices across iterations."""
+    """Bounded trace of attractions, initial pheromones, tours, and reinforced matrices."""
 
     model_config = ConfigDict(allow_inf_nan=False)
 
+    algorithm: RouteAlgorithm = RouteAlgorithm.ACO
     node_ids: list[str] = Field(default_factory=list)
+    sensor_attractions: dict[str, float] = Field(default_factory=dict)
+    initial_pheromone_matrix: list[list[float]] = Field(default_factory=list)
     candidate_routes_evaluated: int = 0
     sampled_iterations: list[ACOTraceIteration] = Field(default_factory=list)
 
 
 @dataclass(frozen=True)
 class ACORunOutput:
-    """Complete output from an ACO optimization run."""
+    """Complete output from an ACO or SD-ACO optimization run."""
 
     result: RouteResult
     convergence_history: list[ConvergencePoint]
@@ -110,51 +123,33 @@ def _sample_ant_tours(
     return sampled
 
 
-def solve_aco(
+def _execute_aco_core(
     *,
+    algorithm: RouteAlgorithm,
     graph: RoutingGraph,
-    eligible_ids: list[str],
+    ordered_bins: list[str],
     priorities: Mapping[str, float],
+    sensor_attractions: dict[str, float],
     snapshot_id: str,
     reference_distance_km: float,
     objective_config: ObjectiveWeightsConfig,
     aco_config: ACOParametersConfig,
     vehicle_speed_kmh: float,
-    seed: Optional[int] = None,
-    ants: Optional[int] = None,
-    iterations: Optional[int] = None,
-    alpha: Optional[float] = None,
-    beta: Optional[float] = None,
-    evaporation_rho: Optional[float] = None,
-    distance_basis: str = "SIMULATED_GRAPH",
+    tau_initial: np.ndarray,
+    eta: np.ndarray,
+    params: dict[str, Any],
+    effective_seed: int,
+    num_ants: int,
+    num_iterations: int,
+    eff_alpha: float,
+    eff_beta: float,
+    eff_rho: float,
+    distance_basis: str,
 ) -> ACORunOutput:
-    """Run custom Ant Colony Optimization on the current eligible-bin snapshot."""
+    """Shared iterative ACO execution engine parameterized by initial tau and eta."""
     t0 = time.perf_counter()
+    eps = objective_config.epsilon
 
-    ordered_bins = sorted(eligible_ids)
-    effective_seed = aco_config.default_seed if seed is None else seed
-    num_ants = aco_config.ants if ants is None else ants
-    num_iterations = aco_config.iterations if iterations is None else iterations
-    eff_alpha = aco_config.alpha if alpha is None else alpha
-    eff_beta = aco_config.beta if beta is None else beta
-    eff_rho = aco_config.evaporation_rho if evaporation_rho is None else evaporation_rho
-
-    params: dict[str, Any] = {
-        "ants": num_ants,
-        "iterations": num_iterations,
-        "alpha": eff_alpha,
-        "beta": eff_beta,
-        "evaporation_rho": eff_rho,
-        "q": aco_config.q,
-        "initial_pheromone": aco_config.initial_pheromone,
-        "min_pheromone": aco_config.min_pheromone,
-        "max_pheromone": aco_config.max_pheromone,
-        "seed": effective_seed,
-        "w_distance": objective_config.w_distance,
-        "w_urgency": objective_config.w_urgency,
-    }
-
-    # Handle 0 or 1 eligible bin edge cases deterministically
     if not ordered_bins:
         eval_res = evaluate_route_cost(
             graph=graph,
@@ -167,7 +162,7 @@ def solve_aco(
         elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 4)
         return ACORunOutput(
             result=RouteResult(
-                algorithm=RouteAlgorithm.ACO,
+                algorithm=algorithm,
                 snapshot_id=snapshot_id,
                 route=[],
                 eligible_bins=0,
@@ -182,11 +177,19 @@ def solve_aco(
             convergence_history=[],
             parameters=params,
             trace=OptimizationTrace(
+                algorithm=algorithm,
                 node_ids=[graph.depot_id],
+                sensor_attractions=sensor_attractions,
+                initial_pheromone_matrix=[[0.0]],
                 candidate_routes_evaluated=0,
                 sampled_iterations=[],
             ),
         )
+
+    sub_nodes = [graph.depot_id, *ordered_bins]
+    initial_matrix_list = [
+        [round(float(val), 4) for val in row] for row in tau_initial.tolist()
+    ]
 
     if len(ordered_bins) == 1:
         single_route = [graph.depot_id, ordered_bins[0], graph.depot_id]
@@ -200,14 +203,10 @@ def solve_aco(
             vehicle_speed_kmh=vehicle_speed_kmh,
         )
         elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 4)
-        sub_nodes = [graph.depot_id, ordered_bins[0]]
-        single_tau = [
-            [0.0, round(aco_config.initial_pheromone, 4)],
-            [round(aco_config.initial_pheromone, 4), 0.0],
-        ]
+        off_diag = tau_initial[~np.eye(2, dtype=bool)]
         return ACORunOutput(
             result=RouteResult(
-                algorithm=RouteAlgorithm.ACO,
+                algorithm=algorithm,
                 snapshot_id=snapshot_id,
                 route=eval_res.route,
                 eligible_bins=1,
@@ -230,7 +229,10 @@ def solve_aco(
             ],
             parameters=params,
             trace=OptimizationTrace(
+                algorithm=algorithm,
                 node_ids=sub_nodes,
+                sensor_attractions=sensor_attractions,
+                initial_pheromone_matrix=initial_matrix_list,
                 candidate_routes_evaluated=1,
                 sampled_iterations=[
                     ACOTraceIteration(
@@ -242,34 +244,17 @@ def solve_aco(
                         global_best_distance_km=eval_res.distance_km,
                         global_best_urgency_delay=eval_res.urgency_delay_score,
                         sampled_ant_tours=[eval_res.route],
-                        pheromone_matrix=single_tau,
-                        min_pheromone=round(aco_config.initial_pheromone, 4),
-                        max_pheromone=round(aco_config.initial_pheromone, 4),
+                        pheromone_matrix=initial_matrix_list,
+                        min_pheromone=round(float(np.min(off_diag)), 4),
+                        max_pheromone=round(float(np.max(off_diag)), 4),
                     )
                 ],
             ),
         )
 
     rng = random.Random(effective_seed)
-    eps = objective_config.epsilon
-
-    # Index 0 is depot; indices 1..N are eligible bins
-    sub_nodes = [graph.depot_id, *ordered_bins]
     n_nodes = len(sub_nodes)
-
-    # 1. Pheromone matrix initialization (directed so priority order is learnable)
-    tau = np.full((n_nodes, n_nodes), aco_config.initial_pheromone, dtype=float)
-    np.fill_diagonal(tau, 0.0)
-
-    # 2. Priority-aware heuristic matrix: eta(i, j) = (eps + priority[j]) / (dist(i, j) + eps)
-    eta = np.zeros((n_nodes, n_nodes), dtype=float)
-    for i, u in enumerate(sub_nodes):
-        for j, v in enumerate(sub_nodes):
-            if i == j or j == 0:
-                continue
-            d_ij = graph.distance(u, v)
-            p_j = max(0.0, float(priorities.get(v, 0.0)))
-            eta[i, j] = (eps + p_j) / (d_ij + eps)
+    tau = tau_initial.copy()
 
     global_best: Optional[RouteEvaluation] = None
     convergence_history: list[ConvergencePoint] = []
@@ -281,11 +266,10 @@ def solve_aco(
         iter_best: Optional[RouteEvaluation] = None
 
         for _ant in range(num_ants):
-            current_idx = 0  # Start at DEPOT
+            current_idx = 0
             unvisited = list(range(1, n_nodes))
             tour_indices = [0]
 
-            # 3-5. Probabilistic transition & complete tour construction
             while unvisited:
                 weights = [
                     (tau[current_idx, cand] ** eff_alpha)
@@ -302,7 +286,7 @@ def solve_aco(
                 unvisited.remove(next_idx)
                 current_idx = next_idx
 
-            tour_indices.append(0)  # Return to DEPOT
+            tour_indices.append(0)
             candidate_route = [sub_nodes[idx] for idx in tour_indices]
             validate_tour(
                 candidate_route,
@@ -310,7 +294,6 @@ def solve_aco(
                 eligible_ids=ordered_bins,
             )
 
-            # 6. Shared objective evaluation
             eval_res = evaluate_route_cost(
                 graph=graph,
                 route=candidate_route,
@@ -329,10 +312,10 @@ def solve_aco(
             ):
                 global_best = eval_res
 
-        # 7. Pheromone evaporation
+        # Evaporation
         tau *= 1.0 - eff_rho
 
-        # 8. Pheromone reinforcement across all ant tours
+        # Directed reinforcement inversely proportional to objective cost
         for tour_indices, eval_res in ant_solutions:
             delta_tau = aco_config.q / max(eval_res.objective_cost, eps)
             for k in range(len(tour_indices) - 1):
@@ -349,7 +332,6 @@ def solve_aco(
         np.fill_diagonal(tau, 0.0)
 
         assert iter_best is not None and global_best is not None
-        # 9. Track convergence across iterations
         convergence_history.append(
             ConvergencePoint(
                 iteration=iteration,
@@ -387,7 +369,7 @@ def solve_aco(
     elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 4)
 
     result = RouteResult(
-        algorithm=RouteAlgorithm.ACO,
+        algorithm=algorithm,
         snapshot_id=snapshot_id,
         route=global_best.route,
         eligible_bins=len(ordered_bins),
@@ -400,7 +382,10 @@ def solve_aco(
         distance_basis=distance_basis,
     )
     trace = OptimizationTrace(
+        algorithm=algorithm,
         node_ids=sub_nodes,
+        sensor_attractions=sensor_attractions,
+        initial_pheromone_matrix=initial_matrix_list,
         candidate_routes_evaluated=num_ants * num_iterations,
         sampled_iterations=sampled_trace,
     )
@@ -409,4 +394,202 @@ def solve_aco(
         convergence_history=convergence_history,
         parameters=params,
         trace=trace,
+    )
+
+
+def solve_aco(
+    *,
+    graph: RoutingGraph,
+    eligible_ids: list[str],
+    priorities: Mapping[str, float],
+    snapshot_id: str,
+    reference_distance_km: float,
+    objective_config: ObjectiveWeightsConfig,
+    aco_config: ACOParametersConfig,
+    vehicle_speed_kmh: float,
+    seed: Optional[int] = None,
+    ants: Optional[int] = None,
+    iterations: Optional[int] = None,
+    alpha: Optional[float] = None,
+    beta: Optional[float] = None,
+    evaporation_rho: Optional[float] = None,
+    distance_basis: str = "SIMULATED_GRAPH",
+) -> ACORunOutput:
+    """Original Priority-Aware ACO (uniform initial pheromone, priority in eta)."""
+    ordered_bins = sorted(eligible_ids)
+    effective_seed = aco_config.default_seed if seed is None else seed
+    num_ants = aco_config.ants if ants is None else ants
+    num_iterations = aco_config.iterations if iterations is None else iterations
+    eff_alpha = aco_config.alpha if alpha is None else alpha
+    eff_beta = aco_config.beta if beta is None else beta
+    eff_rho = aco_config.evaporation_rho if evaporation_rho is None else evaporation_rho
+    eps = objective_config.epsilon
+
+    params: dict[str, Any] = {
+        "algorithm": RouteAlgorithm.ACO.value,
+        "ants": num_ants,
+        "iterations": num_iterations,
+        "alpha": eff_alpha,
+        "beta": eff_beta,
+        "evaporation_rho": eff_rho,
+        "q": aco_config.q,
+        "initial_pheromone": aco_config.initial_pheromone,
+        "min_pheromone": aco_config.min_pheromone,
+        "max_pheromone": aco_config.max_pheromone,
+        "seed": effective_seed,
+        "w_distance": objective_config.w_distance,
+        "w_urgency": objective_config.w_urgency,
+    }
+
+    sub_nodes = [graph.depot_id, *ordered_bins]
+    n_nodes = len(sub_nodes)
+    tau_initial = np.full((n_nodes, n_nodes), aco_config.initial_pheromone, dtype=float)
+    np.fill_diagonal(tau_initial, 0.0)
+
+    eta = np.zeros((n_nodes, n_nodes), dtype=float)
+    for i, u in enumerate(sub_nodes):
+        for j, v in enumerate(sub_nodes):
+            if i == j or j == 0:
+                continue
+            d_ij = graph.distance(u, v)
+            p_j = max(0.0, float(priorities.get(v, 0.0)))
+            eta[i, j] = (eps + p_j) / (d_ij + eps)
+
+    return _execute_aco_core(
+        algorithm=RouteAlgorithm.ACO,
+        graph=graph,
+        ordered_bins=ordered_bins,
+        priorities=priorities,
+        sensor_attractions={},
+        snapshot_id=snapshot_id,
+        reference_distance_km=reference_distance_km,
+        objective_config=objective_config,
+        aco_config=aco_config,
+        vehicle_speed_kmh=vehicle_speed_kmh,
+        tau_initial=tau_initial,
+        eta=eta,
+        params=params,
+        effective_seed=effective_seed,
+        num_ants=num_ants,
+        num_iterations=num_iterations,
+        eff_alpha=eff_alpha,
+        eff_beta=eff_beta,
+        eff_rho=eff_rho,
+        distance_basis=distance_basis,
+    )
+
+
+def solve_sd_aco(
+    *,
+    graph: RoutingGraph,
+    eligible_ids: list[str],
+    priorities: Mapping[str, float],
+    snapshot_id: str,
+    reference_distance_km: float,
+    objective_config: ObjectiveWeightsConfig,
+    aco_config: ACOParametersConfig,
+    sd_aco_config: SDACOParametersConfig,
+    vehicle_speed_kmh: float,
+    seed: Optional[int] = None,
+    ants: Optional[int] = None,
+    iterations: Optional[int] = None,
+    alpha: Optional[float] = None,
+    beta: Optional[float] = None,
+    evaporation_rho: Optional[float] = None,
+    tau_base: Optional[float] = None,
+    lambda_sensor: Optional[float] = None,
+    gamma: Optional[float] = None,
+    distance_basis: str = "SIMULATED_GRAPH",
+) -> ACORunOutput:
+    """Sensor-Driven Pheromone ACO (SD-ACO) variant.
+
+    - Destination attraction S_j = Priority_j ^ gamma
+    - Initial pheromone:
+        tau_initial(i, j) = tau_base + lambda * S_j   (to bin j)
+        tau_initial(i, 0) = tau_base                  (return to depot)
+    - Pure distance heuristic: eta(i, j) = 1 / (distance(i, j) + epsilon)
+    """
+    ordered_bins = sorted(eligible_ids)
+    effective_seed = aco_config.default_seed if seed is None else seed
+    num_ants = aco_config.ants if ants is None else ants
+    num_iterations = aco_config.iterations if iterations is None else iterations
+    eff_alpha = aco_config.alpha if alpha is None else alpha
+    eff_beta = aco_config.beta if beta is None else beta
+    eff_rho = aco_config.evaporation_rho if evaporation_rho is None else evaporation_rho
+    eff_tau_base = sd_aco_config.tau_base if tau_base is None else tau_base
+    eff_lambda = sd_aco_config.lambda_sensor if lambda_sensor is None else lambda_sensor
+    eff_gamma = sd_aco_config.gamma if gamma is None else gamma
+    eps = objective_config.epsilon
+
+    attractions: dict[str, float] = {
+        bin_id: compute_sensor_attraction(priorities.get(bin_id, 0.0), eff_gamma)
+        for bin_id in ordered_bins
+    }
+
+    params: dict[str, Any] = {
+        "algorithm": RouteAlgorithm.SD_ACO.value,
+        "ants": num_ants,
+        "iterations": num_iterations,
+        "alpha": eff_alpha,
+        "beta": eff_beta,
+        "evaporation_rho": eff_rho,
+        "q": aco_config.q,
+        "tau_base": eff_tau_base,
+        "lambda_sensor": eff_lambda,
+        "gamma": eff_gamma,
+        "min_pheromone": aco_config.min_pheromone,
+        "max_pheromone": aco_config.max_pheromone,
+        "seed": effective_seed,
+        "w_distance": objective_config.w_distance,
+        "w_urgency": objective_config.w_urgency,
+    }
+
+    sub_nodes = [graph.depot_id, *ordered_bins]
+    n_nodes = len(sub_nodes)
+    tau_initial = np.zeros((n_nodes, n_nodes), dtype=float)
+    eta = np.zeros((n_nodes, n_nodes), dtype=float)
+
+    for i, u in enumerate(sub_nodes):
+        for j, v in enumerate(sub_nodes):
+            if i == j:
+                continue
+            if j == 0:
+                # Return-to-depot edges initialized with tau_base
+                tau_initial[i, j] = eff_tau_base
+            else:
+                s_j = attractions[v]
+                tau_initial[i, j] = eff_tau_base + eff_lambda * s_j
+                d_ij = graph.distance(u, v)
+                # Pure distance heuristic (avoids double-counting priority)
+                eta[i, j] = 1.0 / (d_ij + eps)
+
+    np.clip(
+        tau_initial,
+        aco_config.min_pheromone,
+        aco_config.max_pheromone,
+        out=tau_initial,
+    )
+    np.fill_diagonal(tau_initial, 0.0)
+
+    return _execute_aco_core(
+        algorithm=RouteAlgorithm.SD_ACO,
+        graph=graph,
+        ordered_bins=ordered_bins,
+        priorities=priorities,
+        sensor_attractions=attractions,
+        snapshot_id=snapshot_id,
+        reference_distance_km=reference_distance_km,
+        objective_config=objective_config,
+        aco_config=aco_config,
+        vehicle_speed_kmh=vehicle_speed_kmh,
+        tau_initial=tau_initial,
+        eta=eta,
+        params=params,
+        effective_seed=effective_seed,
+        num_ants=num_ants,
+        num_iterations=num_iterations,
+        eff_alpha=eff_alpha,
+        eff_beta=eff_beta,
+        eff_rho=eff_rho,
+        distance_basis=distance_basis,
     )

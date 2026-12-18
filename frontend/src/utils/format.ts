@@ -51,15 +51,17 @@ export function gasToneFromLabel(
 export function algorithmLabel(algorithm: string): string {
   switch (algorithm) {
     case "FIXED_ORDER":
-      return "Fixed Order";
+      return "Eligible Fixed Order";
     case "NEAREST_NEIGHBOR":
       return "Nearest Neighbor";
     case "ACO":
-      return "Ant Colony Optimization";
+      return "Original Priority-Aware ACO";
+    case "SD_ACO":
+      return "SD-ACO (Sensor-Driven)";
     case "EXACT_OPTIMAL":
       return "Exact Optimal (Ref)";
     case "ALL_BIN_FIXED":
-      return "All-Bin Fixed (Ref)";
+      return "Conventional Fixed (All Bins)";
     default:
       return algorithm;
   }
