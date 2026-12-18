@@ -81,10 +81,12 @@ export function CampusMap({
     ...bins.map((b) => ({ id: b.bin_id, x: b.location_x, y: b.location_y })),
   ];
 
-  const minX = Math.min(...allPoints.map((p) => p.x), -0.6);
-  const maxX = Math.max(...allPoints.map((p) => p.x), 4.1);
-  const minY = Math.min(...allPoints.map((p) => p.y), -2.5);
-  const maxY = Math.max(...allPoints.map((p) => p.y), 2.6);
+  const halfX = Math.max(2.6, ...allPoints.map((p) => Math.abs(p.x) + 0.5));
+  const halfY = Math.max(2.4, ...allPoints.map((p) => Math.abs(p.y) + 0.5));
+  const minX = -halfX;
+  const maxX = halfX;
+  const minY = -halfY;
+  const maxY = halfY;
   const spanX = Math.max(maxX - minX, 1);
   const spanY = Math.max(maxY - minY, 1);
 
@@ -249,33 +251,33 @@ export function CampusMap({
           <rect x={0} y={0} width={width} height={height} fill="#f2f6f2" />
 
           {/* Green Spaces & Campus Lawns */}
-          <ellipse cx={335} cy={175} rx={130} ry={66} fill="#e0efe1" />
-          <ellipse cx={545} cy={88} rx={82} ry={52} fill="#e3f1e4" />
-          <ellipse cx={160} cy={295} rx={95} ry={48} fill="#e3f1e4" />
+          <ellipse cx={340} cy={195} rx={126} ry={66} fill="#e0efe1" />
+          <ellipse cx={545} cy={118} rx={78} ry={48} fill="#e3f1e4" />
+          <ellipse cx={165} cy={272} rx={92} ry={48} fill="#e3f1e4" />
 
           {/* Decorative Campus Pathways */}
           <g fill="none" stroke="#e4eae4" strokeLinecap="round">
-            <path d="M 40 205 Q 250 185 455 188 T 650 158" strokeWidth={15} />
-            <path d="M 110 345 Q 190 210 295 75" strokeWidth={11} />
-            <path d="M 445 335 Q 485 210 535 72" strokeWidth={11} />
+            <path d="M 70 165 Q 245 190 420 186 T 615 148" strokeWidth={14} />
+            <path d="M 332 52 Q 338 195 495 315" strokeWidth={11} />
+            <path d="M 155 315 Q 250 250 340 195" strokeWidth={11} />
           </g>
 
           {/* Stylized Campus Buildings */}
           <g fill="#e6ece6" stroke="#d1dcd2" strokeWidth={1.2}>
-            <rect x={65} y={145} width={64} height={36} rx={5} />
-            <rect x={225} y={108} width={68} height={34} rx={5} />
-            <rect x={365} y={55} width={86} height={38} rx={5} />
-            <rect x={525} y={135} width={76} height={42} rx={5} />
-            <rect x={425} y={265} width={88} height={38} rx={5} />
-            <rect x={165} y={272} width={74} height={34} rx={5} />
+            <rect x={304} y={148} width={72} height={26} rx={5} />
+            <rect x={96} y={114} width={72} height={24} rx={5} />
+            <rect x={275} y={42} width={86} height={26} rx={5} />
+            <rect x={531} y={102} width={76} height={26} rx={5} />
+            <rect x={471} y={245} width={88} height={26} rx={5} />
+            <rect x={139} y={245} width={74} height={26} rx={5} />
           </g>
           <g fill="#738477" fontSize={9.5} fontWeight={600} textAnchor="middle">
-            <text x={97} y={167}>Depot Yard</text>
-            <text x={259} y={129}>Engg. Block</text>
-            <text x={408} y={78}>North Quad</text>
-            <text x={563} y={160}>Library</text>
-            <text x={469} y={288}>Cafeteria</text>
-            <text x={202} y={293}>Hostel Gate</text>
+            <text x={340} y={165}>Depot Yard</text>
+            <text x={132} y={130}>Engg. Block</text>
+            <text x={318} y={59}>North Quad</text>
+            <text x={569} y={119}>Library</text>
+            <text x={515} y={262}>Cafeteria</text>
+            <text x={176} y={262}>Hostel Gate</text>
           </g>
 
           {/* MODE A: Sensor-Generated Pheromone Attraction Circles */}

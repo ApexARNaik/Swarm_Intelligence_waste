@@ -25,11 +25,11 @@
 
 ## Verified Build, Lint, Benchmark & Test Results
 
-- **Backend Tests** (`python -m pytest backend/tests -v`): **45 passed** in `38.15s` (0 failed, 0 skipped) — covers SD-ACO initial pheromone dependence on destination priority, evaporation/reinforcement bounds, fuller-bin attraction, post-collection attraction drop, offline exclusion, dynamic recalculation, source isolation, MQ135 baseline compatibility, and serial worker recovery.
-- **Multi-Seed Algorithm Benchmark** (`python -m backend.optimization.benchmark`): Executed across 5 scenarios and 5 seeds `[7, 21, 42, 84, 128]`; full measured table saved in [`docs/ACO_EVALUATION_RESULTS.md`](docs/ACO_EVALUATION_RESULTS.md) (on 1–5 eligible bins, both `ACO` and `SD_ACO` achieved `0.00%` optimality gap against `EXACT_OPTIMAL`; Conventional All-Bin Fixed was `11.36 km` vs `6.26–11.36 km` demand-driven distance depending on eligible count).
+- **Backend Tests** (`python -m pytest backend/tests -v`): **45 passed** in `12.80s` (0 failed, 0 skipped) — covers SD-ACO initial pheromone dependence on destination priority, evaporation/reinforcement bounds, fuller-bin attraction, post-collection attraction drop, offline exclusion, dynamic recalculation, source isolation, MQ135 baseline compatibility, and serial worker recovery.
+- **Multi-Seed Algorithm Benchmark** (`python -m backend.optimization.benchmark`): Executed with centered `DEPOT` `(0.0, 0.0)` across 5 scenarios and 5 seeds `[7, 21, 42, 84, 128]`; full measured table saved in [`docs/ACO_EVALUATION_RESULTS.md`](docs/ACO_EVALUATION_RESULTS.md) (on 1–5 eligible bins, both `ACO` and `SD_ACO` achieved `0.00%` optimality gap against `EXACT_OPTIMAL`; Conventional All-Bin Fixed was `14.46 km` vs `4.53–14.26 km` demand-driven distance depending on eligible count).
 - **Frontend Lint** (`npm run lint` in `frontend/`): **0 errors, 0 warnings**.
-- **Frontend Tests** (`npm run test` in `frontend/`): **4 passed** (`src/App.test.tsx`, `5.90s`).
-- **Frontend Production Build** (`npm run build` in `frontend/`): `tsc -b && vite build` succeeded in `6.30s` (`dist/index.html`, `dist/assets/index-HV-rJRrU.css`, `dist/assets/index-BYDL38k4.js`).
+- **Frontend Tests** (`npm run test` in `frontend/`): **4 passed** (`src/App.test.tsx`, `4.39s`).
+- **Frontend Production Build** (`npm run build` in `frontend/`): `tsc -b && vite build` succeeded in `3.17s` (`dist/index.html`, `dist/assets/index-HV-rJRrU.css`, `dist/assets/index-CBsNZa2f.js`).
 - **ESP32 Firmware Compile** (prior check): `arduino-cli compile --fqbn esp32:esp32:esp32 firmware/esp32_bin` passed (`305,660` bytes flash); physical bench verification pending board upload/live gateway connection.
 
 ---

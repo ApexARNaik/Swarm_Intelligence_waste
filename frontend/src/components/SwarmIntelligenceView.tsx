@@ -118,10 +118,12 @@ export function SwarmIntelligenceView({
       { id: "DEPOT", x: 0, y: 0 },
       ...bins.map((b) => ({ id: b.bin_id, x: b.location_x, y: b.location_y })),
     ];
-    const minX = Math.min(...pts.map((p) => p.x), -0.5);
-    const maxX = Math.max(...pts.map((p) => p.x), 4.0);
-    const minY = Math.min(...pts.map((p) => p.y), -2.4);
-    const maxY = Math.max(...pts.map((p) => p.y), 2.4);
+    const halfX = Math.max(2.6, ...pts.map((p) => Math.abs(p.x) + 0.5));
+    const halfY = Math.max(2.4, ...pts.map((p) => Math.abs(p.y) + 0.5));
+    const minX = -halfX;
+    const maxX = halfX;
+    const minY = -halfY;
+    const maxY = halfY;
     const spanX = Math.max(maxX - minX, 1);
     const spanY = Math.max(maxY - minY, 1);
 

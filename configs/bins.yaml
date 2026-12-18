@@ -14,8 +14,8 @@ bins:
   - bin_id: "BIN_01"
     label: "Physical Smart Bin (Node 01)"
     source: "PHYSICAL"
-    location_x: 1.2
-    location_y: 0.8
+    location_x: -1.9
+    location_y: 0.7
     # Confirmed prototype container geometry (cm)
     d_empty_cm: 40.0
     d_full_cm: 10.0
@@ -23,8 +23,8 @@ bins:
   - bin_id: "BIN_02"
     label: "Virtual Bin 02 (North Quad)"
     source: "SIMULATED"
-    location_x: 2.4
-    location_y: 2.1
+    location_x: -0.2
+    location_y: 1.9
     initial_fill_percent: 45.0
     fill_rate_per_min: 1.5
     initial_mq2_raw: 620
@@ -34,8 +34,8 @@ bins:
   - bin_id: "BIN_03"
     label: "Virtual Bin 03 (Library Plaza)"
     source: "SIMULATED"
-    location_x: 3.5
-    location_y: 1.1
+    location_x: 2.1
+    location_y: 0.9
     initial_fill_percent: 72.0
     fill_rate_per_min: 2.0
     initial_mq2_raw: 680
@@ -45,8 +45,8 @@ bins:
   - bin_id: "BIN_04"
     label: "Virtual Bin 04 (Cafeteria Block)"
     source: "SIMULATED"
-    location_x: 2.8
-    location_y: -1.4
+    location_x: 1.6
+    location_y: -1.6
     initial_fill_percent: 84.0
     fill_rate_per_min: 2.5
     initial_mq2_raw: 910
@@ -56,8 +56,8 @@ bins:
   - bin_id: "BIN_05"
     label: "Virtual Bin 05 (Hostel Gate)"
     source: "SIMULATED"
-    location_x: 0.9
-    location_y: -1.9
+    location_x: -1.5
+    location_y: -1.6
     initial_fill_percent: 30.0
     fill_rate_per_min: 1.0
     initial_mq2_raw: 590
